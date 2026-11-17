@@ -700,14 +700,20 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
 
   // Každá epizoda bez jazyka musí mít donor; pořadí jako u donorů s celou sérií (mergeCandidates)
   const seeds = (o) => Math.floor(Math.log2((Number(o.r.seeders) || 0) + 1));
-  const better = st.mergeSaveData
-    ? (a, b) => CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || (a.r.size || 0) / a.nums.length - (b.r.size || 0) / b.nums.length || Number(b.dual) - Number(a.dual) || seeds(b) - seeds(a)
-    : (a, b) => Number(b.dual) - Number(a.dual) || CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || seeds(b) - seeds(a) || (a.r.size || 0) - (b.r.size || 0);
+  // Šetřit data: rozhoduje velikost na epizodu, ale donory do 10 % od nejmenšího pro danou epizodu se berou jako
+  // stejně velké – o drobném rozdílu (jiný tracker, zaokrouhlená velikost) rozhodnou seedy, ne pár MB.
+  // Pevné kroky (po 250 MB) by na hranici kroku rozdělily i torrenty lišící se o desítky MB.
+  const epSize = (o) => (o.r.size || 0) / o.nums.length;
+  const better = (min) => (st.mergeSaveData
+    ? (a, b) => CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || sizeRank(a, min) - sizeRank(b, min) ||
+      Number(b.dual) - Number(a.dual) || seeds(b) - seeds(a) || epSize(a) - epSize(b)
+    : (a, b) => Number(b.dual) - Number(a.dual) || CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || seeds(b) - seeds(a) || (a.r.size || 0) - (b.r.size || 0));
+  const sizeRank = (o, min) => (epSize(o) <= min * 1.1 ? 0 : epSize(o));
   const chosen = new Map();
   for (const ep of needing) {
     const fits = opts.filter((o) => o.ids.includes(ep.id));
     if (!fits.length) return null;
-    const best = fits.find((o) => chosen.has(o.r.guid)) || fits.sort(better)[0];
+    const best = fits.find((o) => chosen.has(o.r.guid)) || fits.sort(better(Math.min(...fits.map(epSize))))[0];
     chosen.set(best.r.guid, best);
   }
   const parts = [...chosen.values()].sort((a, b) => Math.min(...a.nums) - Math.min(...b.nums));

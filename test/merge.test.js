@@ -820,6 +820,23 @@ test('odblokování víc donorů najednou (sada) – položka se přehledá jedn
   assert.throws(() => m.forgetBadDonor('neni'), (e) => e.status === 404);
 });
 
+test('sada epizod, šetřit data: o pár MB menší torrent s málo seedy nevyhraje, výrazně menší ano', () => {
+  const { evaluateMergeSet } = require('../src/search');
+  const { item, episodes, files, rel } = setFixture();
+  const ctx = { store: mkStore({ mergeSaveData: true }), qbit: { enabled: true } };
+  const e2 = rel('e2', 2, 'The Grand Tour S03E02 - Cesta do Kolumbie (2019)(CZ)[WEB-DL][1080p]');
+  // SkTorrent zaokrouhluje velikost (1,5 GiB), TreZzoR má přesnou – rozdíl desítek MB nesmí přebít 11 vs 3 seedy
+  const sk = rel('sk1', 1, 'The Grand Tour S03E01 - Motown Funk (2019)(CZ)[WEB-DL][1080p]', { size: 1610612736, seeders: 11 });
+  const tz = rel('tz1', 1, 'The Grand Tour S03E01 - Motown Funk [2019] [CZ] [WEB-DL] [1080p]', { indexer: 'TreZzoR', indexerId: 2, size: 1585916674, seeders: 3 });
+  const pick = (releases) => evaluateMergeSet(item, releases, ctx, { episodes, files }).parts.find((x) => x.episodes.includes(1)).guid;
+  assert.strictEqual(pick([tz, sk, e2]), 'sk1');
+  // Na hranici 250MB kroku (1,353 vs 1,396 GB) – pořád „stejně velké“
+  assert.strictEqual(pick([{ ...tz, size: 1352914698 }, { ...sk, size: 1395864371 }, e2]), 'sk1');
+  // Výrazně menší donor (720p, ~0,7 GB) šetří data – vyhraje i s méně seedy
+  const small = rel('small1', 1, 'The Grand Tour S03E01 - Motown Funk (2019)(CZ)[WEB-DL][720p]', { size: 7e8, seeders: 3 });
+  assert.strictEqual(pick([sk, small, e2]), 'small1');
+});
+
 test('sada epizod jako donor: víc torrentů v jedné úloze, epizoda podle torrentu, vadný torrent se zablokuje sám', async () => {
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-mset-'));
