@@ -558,7 +558,7 @@
   "merge.set.stalled": "No progress for {hours} h – torrent “{title}” is probably dead",
   "merge.set.goneTorrent": "Torrent “{title}” disappeared from qBittorrent (something else removed it – e.g. a seeding limit); not the donor's fault",
   "merge.set.episode": "episode",
-  "merge.set.dropped": "{reason} – {eps} skipped{rest}",
+  "merge.set.dropped": "{eps} skipped (no other source){rest}",
   "merge.set.droppedRest": {
     "one": ", {count} more torrent continues",
     "other": ", {count} more torrents continue"
@@ -580,6 +580,17 @@
     "one": "imported {count} episode ({eps}), the remaining torrents keep downloading",
     "other": "imported {count} episodes ({eps}), the remaining torrents keep downloading"
   },
+  "merge.set.source": "“{title}”{indexer}",
+  "merge.set.lostSource": "is no longer on the indexer or has too few seeders",
+  "merge.set.noneLive": "No torrent of the set is on the indexer with enough seeders anymore – search again",
+  "merge.set.noneGrabbed": "No torrent of the set can be downloaded: {reason}",
+  "merge.set.unknownError": "unknown error",
+  "merge.set.skipped": "{reason} – {eps} skipped, will be searched for later",
+  "merge.set.badSource": "{src} already failed once ({reason})",
+  "merge.set.noSource": "no source",
+  "merge.set.usingAlt": "{eps}: {errors} → using another source {src}",
+  "merge.set.swapped": "{eps}: {was} failed – trying another source {src}",
+  "merge.set.moreSources": "{reason}; other sources: {errors}",
   "merge.tempo": "tempo {sign}{pct} %",
   "merge.tempoAfter": "after retiming {speed}",
   "merge.tempoKept": "tempo unchanged",

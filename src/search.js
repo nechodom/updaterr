@@ -11,7 +11,7 @@ const C = require('./codec');
 const S = require('./seasons');
 const { newId, stagingFor } = require('./store');
 const { fileState, minCodec } = require('./library');
-const { mergeCandidates, badDonorOf, badDonorsAmong, badDonorCode, badDonorLengthMin, neededLang } = require('./merge');
+const { mergeCandidates, badDonorOf, badDonorsAmong, badDonorCode, badDonorLengthMin, neededLang, indexerFailing } = require('./merge');
 const W = require('./watch');
 const LC = require('./langcheck');
 const { t } = require('./i18n');
@@ -672,6 +672,12 @@ function mergeSetPossible(ctx, item) {
     && Boolean(neededLang(item, W.wantOf(ctx.store, item)));
 }
 
+// Torrent sady epizod (vybraný i záložní zdroj)
+const setSource = (o) => ({
+  guid: o.r.guid, indexerId: o.r.indexerId, indexer: indexerName(o.r), title: o.r.title, size: o.r.size || 0,
+  seeders: Number(o.r.seeders) || 0, dualDonor: o.dual, infoHash: o.r.infoHash || null, downloadUrl: o.r.downloadUrl || null, magnetUrl: o.r.magnetUrl || null,
+});
+
 function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
   if (!mergeSetPossible(ctx, item)) return null;
   const st = ctx.store.settings;
@@ -704,16 +710,20 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
   // stejně velké – o drobném rozdílu (jiný tracker, zaokrouhlená velikost) rozhodnou seedy, ne pár MB.
   // Pevné kroky (po 250 MB) by na hranici kroku rozdělily i torrenty lišící se o desítky MB.
   const epSize = (o) => (o.r.size || 0) / o.nums.length;
+  // Indexer, ze kterého teď nejde stáhnout .torrent (HTTP 429 apod.), až nakonec
+  const down = (o) => Number(indexerFailing(ctx.store, o.r.indexerId));
   const better = (min) => (st.mergeSaveData
-    ? (a, b) => CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || sizeRank(a, min) - sizeRank(b, min) ||
+    ? (a, b) => down(a) - down(b) || CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || sizeRank(a, min) - sizeRank(b, min) ||
       Number(b.dual) - Number(a.dual) || seeds(b) - seeds(a) || epSize(a) - epSize(b)
-    : (a, b) => Number(b.dual) - Number(a.dual) || CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || seeds(b) - seeds(a) || (a.r.size || 0) - (b.r.size || 0));
+    : (a, b) => down(a) - down(b) || Number(b.dual) - Number(a.dual) || CONF_RANK[b.lang.confidence] - CONF_RANK[a.lang.confidence] || seeds(b) - seeds(a) || (a.r.size || 0) - (b.r.size || 0));
   const sizeRank = (o, min) => (epSize(o) <= min * 1.1 ? 0 : epSize(o));
   const chosen = new Map();
   for (const ep of needing) {
     const fits = opts.filter((o) => o.ids.includes(ep.id));
     if (!fits.length) return null;
     const best = fits.find((o) => chosen.has(o.r.guid)) || fits.sort(better(Math.min(...fits.map(epSize))))[0];
+    // Záložní zdroje téhle epizody (stejné epizody, další v pořadí) – nastoupí, když vybraný torrent nepůjde stáhnout
+    best.alts ||= fits.filter((o) => o !== best && o.nums.length === best.nums.length && o.nums.every((n) => best.nums.includes(n))).slice(0, 3);
     chosen.set(best.r.guid, best);
   }
   const parts = [...chosen.values()].sort((a, b) => Math.min(...a.nums) - Math.min(...b.nums));
@@ -754,9 +764,7 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
     ageDays: Math.max(...parts.map((p) => Math.round(p.r.ageHours != null ? p.r.ageHours / 24 : p.r.age || 0))),
     infoUrl: parts.length === 1 ? first.infoUrl || first.commentUrl || null : null,
     parts: parts.map((p) => ({
-      guid: p.r.guid, indexerId: p.r.indexerId, title: p.r.title, size: p.r.size || 0, protocol: p.r.protocol,
-      seeders: Number(p.r.seeders) || 0, episodeIds: p.ids, episodes: p.nums, dualDonor: p.dual,
-      infoHash: p.r.infoHash || null, downloadUrl: p.r.downloadUrl || null, magnetUrl: p.r.magnetUrl || null,
+      ...setSource(p), protocol: p.r.protocol, episodeIds: p.ids, episodes: p.nums, alts: (p.alts || []).map(setSource),
     })),
     searchedAt: Date.now(),
   };

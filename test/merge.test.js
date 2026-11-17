@@ -1048,6 +1048,153 @@ test('sada epizod: když se nestáhne žádný torrent, selže celá úloha', as
   assert.ok(j.parts.every((x) => x.state === 'failed'));
 });
 
+test('sada epizod: každá epizoda má záložní zdroje, indexer, který odmítá stahování, je až poslední', () => {
+  const { evaluateMergeSet } = require('../src/search');
+  const { item, episodes, files, rel } = setFixture();
+  const store = mkStore();
+  const ctx = { store, qbit: { enabled: true } };
+  const releases = [
+    rel('tz1', 1, 'The Grand Tour S03E01 - Motown Funk [2019] [CZ] [WEB-DL] [1080p]', { indexer: 'TreZzoR', indexerId: 2, seeders: 40 }),
+    rel('sk1', 1, 'The Grand Tour S03E01 - Motown Funk (2019)(CZ)[WEB-DL][1080p]', { seeders: 9 }),
+    rel('sk2', 2, 'The Grand Tour S03E02 - Cesta do Kolumbie (2019)(CZ)[WEB-DL][1080p]'),
+  ];
+  let c = evaluateMergeSet(item, releases, ctx, { episodes, files });
+  assert.deepStrictEqual(c.parts.map((x) => [x.guid, x.alts.map((y) => y.guid)]), [['tz1', ['sk1']], ['sk2', []]]);
+  assert.strictEqual(c.parts[0].indexer, 'TreZzoR');
+  store.s.grabFailures = { 2: { at: Date.now(), indexer: 'TreZzoR', error: 'Stažení .torrent selhalo: HTTP 429' } };
+  c = evaluateMergeSet(item, releases, ctx, { episodes, files });
+  assert.deepStrictEqual(c.parts.map((x) => [x.guid, x.alts.map((y) => y.guid)]), [['sk1', ['tz1']], ['sk2', []]]);
+  store.s.grabFailures[2].at = Date.now() - 7 * 3600e3; // po pár hodinách zase normálně
+  assert.strictEqual(evaluateMergeSet(item, releases, ctx, { episodes, files }).parts[0].guid, 'tz1');
+});
+
+// Sada se 3 epizodami a záložními zdroji; qBittorrent v paměti, add selže pro URL v `refuse`
+function fallbackFixture(dir, { first = 'tz' } = {}) {
+  const store = { ...mkStore({ stagingDir: dir, retryOnStall: false, maxRetries: 3, stallHours: 3, mergeDeleteDonor: true }), log() {}, save() {} };
+  Object.assign(store.s, { merges: {}, proposals: {}, badDonors: {}, badDonorsBackfilled: true, mismatchUnblocked: true, retimeUnblocked: true });
+  const item = { key: 'sonarr:3:1', app: 'sonarr', arrId: 3, season: 1, origLang: 'en', current: { tier: 1, audio: 'eng', quality: 'WEBDL-1080p', fileIds: [201, 202, 203] } };
+  store.s.items[item.key] = item;
+  const src = (n, ix, extra = {}) => ({ guid: `${ix}${n}`, indexerId: ix === 'tz' ? 2 : 1, indexer: ix === 'tz' ? 'TreZzoR' : 'SkTorrent',
+    title: `The Grand Tour S01E0${n} ${ix}`, size: 5, seeders: 9, downloadUrl: `http://x/${ix}${n}`, ...extra });
+  const other = first === 'tz' ? 'sk' : 'tz';
+  const parts = [1, 2, 3].map((n) => ({ ...src(n, first), episodes: [n], episodeIds: [100 + n], alts: [src(n, other)] }));
+  const cand = { kind: 'merge', set: true, guid: 'mset:fb', title: 'Sada 3 epizod', indexer: 'TreZzoR, SkTorrent', seeders: 9, mergeLang: 'cs', parts };
+  store.s.proposals.p = { id: 'p', itemKey: item.key, label: 'GT – 01. série', status: 'pending', searchedAt: Date.now(), candidates: [cand] };
+  const torrents = {};
+  const tried = [];
+  const refuse = new Set();
+  const qbit = {
+    enabled: true,
+    ensureCategory: async () => {},
+    add: async ({ downloadUrl, tags, savepath }) => {
+      tried.push(downloadUrl.split('/').at(-1));
+      if (refuse.has(downloadUrl.split('/').at(-1))) throw Object.assign(new Error('Stažení .torrent selhalo: HTTP 429'), { code: 'fetch' });
+      const tag = tags.split(',').at(-1);
+      const name = downloadUrl.split('/').at(-1);
+      torrents[tag] = { hash: `h-${name}`, save_path: savepath, progress: 0, amount_left: 10, size: 10, num_seeds: 5, dlspeed: 0, state: 'downloading',
+        files: [{ index: 0, name: `The Grand Tour S01E0${name.at(-1)}.mkv`, size: 5, priority: 1 }] };
+    },
+    byTag: async (tag) => torrents[tag] || null,
+    files: async (h) => Object.values(torrents).find((t) => t.hash === h)?.files || [],
+    setFilePriority: async () => {},
+    prioritizeStart: async () => {},
+    unlimitShare: async () => {},
+    delete: async (h) => { for (const [k, t] of Object.entries(torrents)) if (t.hash === h) delete torrents[k]; },
+    deleteTags: async () => {},
+  };
+  const m = new Merger({ store, qbit, sonarr: { command: async () => ({ id: 1 }) }, busyKeys: () => new Set(), notify: { download: async () => {} } });
+  m.targets = async () => [1, 2, 3].map((n) => ({ path: path.join(dir, `lib${n}.mkv`), episodeNumbers: [n], episodeIds: [100 + n], fileId: 200 + n }));
+  return { store, m, torrents, tried, refuse };
+}
+
+test('sada epizod: torrent, který nejde stáhnout (HTTP 429), nahradí záložní zdroj – ostatní z indexeru jdou rovnou ze zálohy', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-fb-'));
+  try {
+    const { store, m, tried, refuse } = fallbackFixture(dir);
+    refuse.add('tz1').add('tz3');
+    const j = await m.start('p', 0);
+    // tz1 selže → sk1; TreZzoR pak až po SkTorrentu: sk2, sk3 (tz3 se ani nezkouší)
+    assert.deepStrictEqual(tried, ['tz1', 'sk1', 'sk2', 'sk3']);
+    assert.deepStrictEqual(j.parts.map((x) => x.guid), ['sk1', 'sk2', 'sk3']);
+    assert.ok(j.parts.every((x) => !x.state));
+    assert.deepStrictEqual(j.parts.map((x) => x.alts.map((y) => y.guid)), [[], ['tz2'], ['tz3']]);
+    assert.strictEqual(store.s.grabFailures[2].indexer, 'TreZzoR');
+    assert.ok(!store.s.grabFailures[1]);
+
+    // SkTorrent odmítne → TreZzoR (i když nedávno selhal) a zbytek sady rovnou z TreZzoRu; jeho záznam o selhání zmizí
+    const f2 = fallbackFixture(dir, { first: 'sk' });
+    f2.store.s.grabFailures = { 2: { at: Date.now(), indexer: 'TreZzoR', error: 'x' } };
+    f2.refuse.add('sk1');
+    const j2 = await f2.m.start('p', 0);
+    assert.deepStrictEqual(f2.tried, ['sk1', 'tz1', 'tz2', 'tz3']);
+    assert.deepStrictEqual(j2.parts.map((x) => x.guid), ['tz1', 'tz2', 'tz3']);
+    assert.ok(!f2.store.s.grabFailures[2]);
+    assert.strictEqual(f2.store.s.grabFailures[1].indexer, 'SkTorrent');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sada epizod: epizoda bez stažitelného zdroje se vynechá, zbytek se stáhne; bez jediného torrentu se nespustí', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-fb-'));
+  try {
+    let { m, refuse, store } = fallbackFixture(dir);
+    refuse.add('tz2').add('sk2');
+    const j = await m.start('p', 0);
+    assert.deepStrictEqual(j.parts.map((x) => x.state || 'ok'), ['ok', 'failed', 'ok']);
+    assert.match(j.parts[1].reason, /HTTP 429/);
+    assert.strictEqual(store.s.proposals.p.status, 'grabbed');
+
+    ({ m, refuse, store } = fallbackFixture(dir));
+    for (const n of [1, 2, 3]) refuse.add(`tz${n}`).add(`sk${n}`);
+    await assert.rejects(m.start('p', 0), /Žádný torrent sady nejde stáhnout: .*HTTP 429/);
+    assert.strictEqual(store.s.proposals.p.status, 'pending');
+    assert.deepStrictEqual(store.s.merges, {});
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sada epizod: mrtvý torrent nebo nesedící donor během stahování vystřídá záložní zdroj ve stejné úloze', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-fb-'));
+  try {
+    const { store, m, torrents } = fallbackFixture(dir);
+    for (const n of [1, 2, 3]) fs.writeFileSync(path.join(dir, `lib${n}.mkv`), 'x');
+    const imported = [];
+    m.client = () => ({ command: async (c) => { imported.push(...c.files.map((f) => f.episodeIds[0] - 100)); return { id: 1 }; } });
+    // E02 z TreZzoRu nesedí synchronizace, ze SkTorrentu ano
+    m.mergeOne = async (jj, t, donorPath) => {
+      if (/tz2/.test(donorPath)) throw Object.assign(new Error('nesedí synchronizace'), { donor: true });
+      return { target: path.basename(t.path), path: t.path, out: t.path + '.out', fileId: t.fileId, episodeIds: t.episodeIds, languages: [], offsetMs: 0 };
+    };
+    const j = await m.start('p', 0);
+    const tag = (n) => j.parts[n - 1].tag;
+    for (const x of j.parts) x.dir = path.join(dir, 'd', x.guid); // cesty donorů podle zdroje
+    await m.checkDownload(j); // výběr souborů
+    // E01: torrent bez pokroku → stall vyřadí všechny nedostažené, každý dostane záložní zdroj
+    Object.assign(torrents[tag(2)], { progress: 1, amount_left: 0, save_path: path.join(dir, 'tz2') });
+    Object.assign(torrents[tag(3)], { progress: 1, amount_left: 0 });
+    await m.checkDownload(j);
+    assert.strictEqual(j.state, 'ready');
+    torrents[tag(2)].files[0].name = 'tz2/The Grand Tour S01E02.mkv';
+    await m.process(j); // E02 nesedí → záložní zdroj, E03 se importuje
+    assert.deepStrictEqual(imported, [3]);
+    assert.strictEqual(j.parts[1].guid, 'sk2');
+    assert.ok(!j.parts[1].state, 'E02 se stahuje znovu ze SkTorrentu');
+    assert.deepStrictEqual(Object.values(store.s.badDonors).map((b) => b.guids), [['tz2']]);
+    j.state = 'downloading'; // (import E03 hotový – checkImport tu nesimulujeme)
+    j.parts[2].state = 'processed';
+    await m.checkDownload(j); // výběr souborů nového torrentu E02, výchozí stav pokroku
+    j.lastProgressAt = Date.now() - 4 * 3600e3;
+    await m.checkDownload(j); // E01 bez pokroku 4 h → mrtvý → SkTorrent
+    assert.strictEqual(j.parts[0].guid, 'sk1');
+    assert.ok(!j.parts[0].state);
+    assert.strictEqual(j.state, 'downloading');
+    assert.deepStrictEqual(j.parts[0].history.map((h) => h.title), ['The Grand Tour S01E01 tz']);
+    assert.notStrictEqual(j.parts[0].tag, `ujob-${j.id}-1`, 'záložní torrent má vlastní štítek');
+    assert.deepStrictEqual(j.parts[0].oldTags, [`ujob-${j.id}-1`]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('cleanup smaže z qBittorrentu i ujob tagy (jinak v něm zůstanou po smazaném torrentu)', async () => {
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-ctags-'));

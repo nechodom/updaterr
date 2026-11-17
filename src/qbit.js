@@ -2,6 +2,9 @@
 // (mimo Radarr/Sonarr, aby je neimportovaly jako náhradu filmu), a pro zastavování zaseknutých torrentů.
 const { t } = require('./i18n');
 
+// Chyba při stažení .torrent z indexeru (ne v qBittorrentu) – code 'fetch': za ni může indexer
+const fetchError = (msg) => Object.assign(new Error(msg), { code: 'fetch' });
+
 class QbitClient {
   constructor({ url, username, password }) {
     this.url = String(url || '').replace(/\/+$/, '');
@@ -75,18 +78,18 @@ class QbitClient {
         added = true;
       } else if (res.status >= 300 && res.status < 400 && loc) {
         const r2 = await fetch(loc, { signal: AbortSignal.timeout(60_000) });
-        if (!r2.ok) throw new Error(t('qbit.torrentFetchFailed', { status: r2.status }));
+        if (!r2.ok) throw fetchError(t('qbit.torrentFetchFailed', { status: r2.status }));
         form.set('torrents', new Blob([await r2.arrayBuffer()], { type: 'application/x-bittorrent' }), 'donor.torrent');
         added = true;
       } else if (res.ok) {
         form.set('torrents', new Blob([await res.arrayBuffer()], { type: 'application/x-bittorrent' }), 'donor.torrent');
         added = true;
       } else if (!magnetUrl) {
-        throw new Error(t('qbit.torrentFetchFailed', { status: res.status }));
+        throw fetchError(t('qbit.torrentFetchFailed', { status: res.status }));
       }
     }
     if (!added && magnetUrl) form.set('urls', magnetUrl);
-    if (!added && !magnetUrl) throw new Error(t('qbit.noLink'));
+    if (!added && !magnetUrl) throw fetchError(t('qbit.noLink'));
     const out = await this.req('torrents/add', { method: 'POST', form });
     if (String(out).trim() === 'Fails.') throw new Error(t('qbit.rejected'));
   }

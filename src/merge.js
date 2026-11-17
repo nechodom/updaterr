@@ -104,6 +104,29 @@ function speechLangs(langCheck, fileId, audio) {
 // Epizody torrentu sady do logu: „E03, E04“
 const epLabel = (eps) => (eps?.length ? eps.map((e) => `E${String(e).padStart(2, '0')}`).join(', ') : I18N.t('merge.set.episode'));
 
+// Indexer, ze kterého nešel stáhnout .torrent (HTTP 429, přihlášení, výpadek): pár hodin ho brát až jako poslední
+// možnost – při výběru donorů sady i při přidávání torrentů. Úspěšné stažení záznam smaže.
+const GRAB_FAIL_MS = 6 * 3600e3;
+// err = chyba z qbit.add (code 'fetch' = .torrent nešel stáhnout z indexeru), null = stažení prošlo
+function noteGrab(store, src, err = null) {
+  if (src?.indexerId == null) return;
+  store.s.grabFailures ||= {};
+  if (!err) delete store.s.grabFailures[src.indexerId];
+  else if (err.code === 'fetch') store.s.grabFailures[src.indexerId] = { at: Date.now(), indexer: src.indexer || null, error: String(err.message).slice(0, 200) };
+}
+function indexerFailing(store, indexerId) {
+  const f = store.s.grabFailures?.[indexerId];
+  return Boolean(f && Date.now() - f.at < GRAB_FAIL_MS);
+}
+// Zdroj torrentu sady (vybraný i záložní) – jen údaje potřebné ke stažení a k paměti nevhodných donorů
+const partSource = (x) => ({
+  guid: x.guid, indexerId: x.indexerId, indexer: x.indexer || null, title: x.title, size: x.size || 0, seeders: x.seeders ?? null,
+  infoHash: x.infoHash || null, downloadUrl: x.downloadUrl || null, magnetUrl: x.magnetUrl || null, dualDonor: x.dualDonor,
+});
+// Výsledky sloučení po dávkách: novější výsledek pro tentýž soubor (záložní zdroj) nahradí starší
+const mergeResults = (prior, results) => [...prior.filter((r) => !results.some((n) => n.target === r.target)), ...results];
+const srcLabel = (x) => I18N.t('merge.set.source', { title: x.title, indexer: x.indexer ? ` (${x.indexer})` : '' });
+
 const isDonorVideo = (f) => VIDEO_EXT.test(f.name) && !/\bsample\b/i.test(f.name);
 
 // --- Nevhodné donory (state.badDonors) ------------------------------------------------------------
@@ -453,9 +476,9 @@ class Merger {
     if (busy.has(item.key)) throw new Error(I18N.t('err.itemBusy'));
     let cand = p.candidates?.[idx];
     if (!cand || cand.kind !== 'merge') throw new Error(I18N.t('err.candidateNotFound'));
-    for (const x of cand.set ? cand.parts : [cand]) {
-      const bad = badDonorOf(store, item.key, x);
-      if (bad) throw new Error(I18N.t(cand.set ? 'merge.err.badPart' : 'merge.err.badDonor', { title: x.title, reason: bad.reason }));
+    if (!cand.set) { // u sady se nevhodný torrent nahradí záložním zdrojem (grabPart)
+      const bad = badDonorOf(store, item.key, cand);
+      if (bad) throw new Error(I18N.t('merge.err.badDonor', { title: cand.title, reason: bad.reason }));
     }
 
     if (cand.set) {
@@ -518,23 +541,28 @@ class Merger {
     return j;
   }
 
-  // Sada torrentů epizod: ověřit, že všechny pořád žijí, a vzít čerstvé odkazy na torrenty
+  // Sada torrentů epizod: čerstvé odkazy a seedy pro každý torrent i jeho záložní zdroje. Když vybraný torrent
+  // zmizel nebo umřel, nastoupí záložní zdroj; epizoda bez živého zdroje se vynechá (hledá se pro ni pak dál).
   async refreshSet(p, idx, item) {
     const { store } = this.ctx;
     let cand = p.candidates[idx];
     store.log('info', I18N.t('merge.set.checking', { label: p.label, count: cand.parts.length }));
     store.countSearch();
     const releases = await this.ctx.sonarr.searchReleases({ seriesId: item.arrId, seasonNumber: item.season });
-    const parts = cand.parts.map((x) => {
+    const fresh = (x) => {
       const r = releases.find((y) => y.guid === x.guid) || releases.find((y) => y.indexerId === x.indexerId && y.title === x.title);
-      if (!r) throw new Error(I18N.t('merge.set.gone', { title: x.title }));
-      return { ...x, seeders: Number(r.seeders) || 0, downloadUrl: r.downloadUrl || null, magnetUrl: r.magnetUrl || null, infoHash: r.infoHash || x.infoHash || null };
+      return r && { ...x, seeders: Number(r.seeders) || 0, downloadUrl: r.downloadUrl || null, magnetUrl: r.magnetUrl || null, infoHash: r.infoHash || x.infoHash || null };
+    };
+    const parts = cand.parts.map((x) => {
+      const { alts = [], ...main } = x;
+      const live = [main, ...alts].map(fresh).filter((y) => y && y.seeders >= this.st.minSeeders);
+      if (!live.length) return { ...main, alts: [], lost: I18N.t('merge.set.lostSource') };
+      return { ...live[0], episodes: x.episodes, episodeIds: x.episodeIds, alts: live.slice(1) };
     });
-    cand = { ...cand, parts, seeders: Math.min(...parts.map((x) => x.seeders)) };
+    if (parts.every((x) => x.lost)) throw new Error(I18N.t('merge.set.noneLive'));
+    cand = { ...cand, parts, seeders: Math.min(...parts.filter((x) => !x.lost).map((x) => x.seeders)) };
     p.candidates[idx] = cand;
     p.searchedAt = Date.now();
-    const dead = parts.find((x) => x.seeders < this.st.minSeeders);
-    if (dead) throw new Error(I18N.t('merge.set.dead', { title: dead.title, seeders: dead.seeders }));
     return cand;
   }
 
@@ -547,28 +575,24 @@ class Merger {
     const id = newId();
     const dir = path.join(stagingFor(st, item.app), id);
     const parts = cand.parts.map((x, i) => ({
-      guid: x.guid, indexerId: x.indexerId, title: x.title, infoHash: x.infoHash, episodes: x.episodes, dualDonor: x.dualDonor,
-      tag: `ujob-${id}-${i + 1}`, dir: path.join(dir, 'donor', String(i + 1)), progress: 0,
+      ...partSource(x), episodes: x.episodes, alts: (x.alts || []).map(partSource),
+      tag: `ujob-${id}-${i + 1}`, dir: path.join(dir, 'donor', String(i + 1)), progress: 0, addedAt: Date.now(),
+      ...(x.lost ? { state: 'failed', reason: `${srcLabel(x)} ${x.lost}` } : {}),
     }));
-    const added = [];
+    const notes = [];
     try {
       await this.qbit.ensureCategory(st.qbitCategory, stagingFor(st, item.app));
-      for (const [i, x] of parts.entries()) {
-        fs.mkdirSync(x.dir, { recursive: true });
-        await this.qbit.add({
-          downloadUrl: cand.parts[i].downloadUrl, magnetUrl: cand.parts[i].magnetUrl,
-          savepath: x.dir, category: st.qbitCategory, tags: `updaterr,ujob-${id},${x.tag}`, noShareLimits: true,
-        }).catch((e) => { throw new Error(`“${x.title}”: ${e.message}`); });
-        added.push(x);
-      }
+      const failed = new Set(); // indexery, ze kterých se v téhle sadě nepodařilo stáhnout .torrent
+      for (const x of parts) if (!x.state) await this.grabPart(id, x, { itemKey: item.key, failed, notes });
     } catch (e) {
-      // Už přidané torrenty sady nenechat v qBittorrentu jako sirotky
-      for (const x of added) {
-        const t = await this.qbit.byTag(x.tag).catch(() => null);
-        if (t) await this.qbit.delete(t.hash, true).catch(() => {});
-      }
+      // qBittorrent nedostupný: už přidané torrenty sady nenechat v qBittorrentu jako sirotky
+      await this.releaseParts({ label: p.label }, parts.filter((x) => x.added));
       fs.rmSync(dir, { recursive: true, force: true });
       throw e;
+    }
+    if (!parts.some((x) => !x.state)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw new Error(I18N.t('merge.set.noneGrabbed', { reason: parts.find((x) => x.reason)?.reason || I18N.t('merge.set.unknownError') }));
     }
     const j = {
       id, type: 'merge',
@@ -587,7 +611,13 @@ class Merger {
     p.grabbedIdx = idx;
     p.downloadId = id;
     p.updatedAt = new Date().toISOString();
-    this.log(j, 'info', I18N.t('merge.set.grabbed', { count: parts.length, indexer: cand.indexer, seeders: cand.seeders, auto: auto ? I18N.t('merge.autoTag') : '' }));
+    const live = parts.filter((x) => !x.state);
+    const indexers = [...new Set(live.map((x) => x.indexer).filter(Boolean))].join(', ') || cand.indexer;
+    this.log(j, 'info', I18N.t('merge.set.grabbed', {
+      count: live.length, indexer: indexers, seeders: Math.min(...live.map((x) => x.seeders ?? 0)), auto: auto ? I18N.t('merge.autoTag') : '',
+    }));
+    for (const n of notes) this.log(j, 'warn', n);
+    for (const x of parts.filter((y) => y.state === 'failed')) this.log(j, 'warn', I18N.t('merge.set.skipped', { reason: x.reason, eps: epLabel(x.episodes) }));
     store.save();
     if (auto || retryOf) notify.download(j, 'grabbed').catch(() => {});
     return j;
@@ -714,6 +744,77 @@ class Merger {
     return part.episodes?.length === 1 ? { s: season, e: part.episodes[0] } : null;
   }
 
+  // Přidat torrent sady do qBittorrentu: napřed vybraný zdroj, když nejde stáhnout (HTTP 429, mrtvý odkaz), další
+  // záložní. Indexery, které teď stahování odmítají, až nakonec. Nevyjde žádný → díl sady se vynechá.
+  async grabPart(jobId, x, { itemKey, failed = new Set(), notes = [] } = {}) {
+    const { store } = this.ctx;
+    const st = this.st;
+    const down = (y) => failed.has(y.indexerId) || indexerFailing(store, y.indexerId);
+    const errors = [];
+    // Zdroje, které už jednou neprošly (nevhodný donor), přeskočit
+    const queue = [partSource(x), ...(x.alts || [])].filter((y) => {
+      const bad = badDonorOf(store, itemKey, y);
+      if (bad) errors.push(I18N.t('merge.set.badSource', { src: srcLabel(y), reason: bad.reason }));
+      return !bad;
+    });
+    queue.sort((a, b) => Number(down(a)) - Number(down(b))); // stabilní – jinak pořadí podle výběru
+    for (const [n, src] of queue.entries()) {
+      try {
+        fs.mkdirSync(x.dir, { recursive: true });
+        await this.qbit.add({
+          downloadUrl: src.downloadUrl, magnetUrl: src.magnetUrl,
+          savepath: x.dir, category: st.qbitCategory, tags: `updaterr,ujob-${jobId},${x.tag}`, noShareLimits: true,
+        });
+      } catch (e) {
+        noteGrab(store, src, e);
+        if (e.code === 'fetch') failed.add(src.indexerId);
+        errors.push(`${srcLabel(src)}: ${e.message}`);
+        continue;
+      }
+      noteGrab(store, src);
+      Object.assign(x, partSource(src));
+      x.alts = queue.slice(n + 1);
+      x.added = true;
+      x.addedAt = Date.now();
+      if (errors.length) notes.push(I18N.t('merge.set.usingAlt', { eps: epLabel(x.episodes), errors: errors.join('; '), src: srcLabel(src) }));
+      return true;
+    }
+    x.alts = [];
+    x.state = 'failed';
+    x.reason = errors.join('; ') || I18N.t('merge.set.noSource');
+    return false;
+  }
+
+  // Díl sady neprošel (nestáhl se, zmizel, nesedí): smazat ho a vzít jeho další záložní zdroj, pokud nějaký má
+  async swapPart(j, x, reason) {
+    if (!x.alts?.length) return false;
+    const { store } = this.ctx;
+    try {
+      const t = await this.qbit.byTag(x.tag);
+      if (t) await this.qbit.delete(t.hash, true);
+    } catch { /* smaže se při úklidu úlohy */ }
+    if (x.dir) fs.rmSync(x.dir, { recursive: true, force: true });
+    const was = srcLabel(x);
+    x.oldTags = [...(x.oldTags || []), x.tag];
+    x.swaps = (x.swaps || 0) + 1;
+    x.tag = `ujob-${j.id}-${j.parts.indexOf(x) + 1}-${x.swaps}`;
+    x.history = [...(x.history || []), { title: x.title, indexer: x.indexer || null, reason }];
+    for (const k of ['state', 'reason', 'hash', 'savePath', 'hashChecked', 'filesSelected', 'shareUnlimited', 'complete', 'attempted', 'released']) delete x[k];
+    x.progress = 0;
+    const notes = [];
+    const ok = await this.grabPart(j.id, x, { itemKey: j.itemKey, notes });
+    if (!ok) {
+      x.reason = I18N.t('merge.set.moreSources', { reason, errors: x.reason });
+      return false;
+    }
+    j.lastProgressAt = Date.now();
+    j.lastLeft = null;
+    for (const n of notes) this.log(j, 'warn', n);
+    this.log(j, 'info', I18N.t('merge.set.swapped', { eps: epLabel(x.episodes), was, src: srcLabel(x) }));
+    store.save();
+    return true;
+  }
+
   // Sada torrentů epizod: stav všech torrentů najednou. Co se stáhne, hned se sloučí a naimportuje (dávka – process),
   // ostatní se mezitím stahují dál. Torrent, který se nestáhne (mrtvý, neobjevil se, chyba, bez videa), se vynechá
   // a pro jeho epizody se pak hledá dál (followUpMissing). Celá úloha selže, jen když se nestáhne vůbec nic.
@@ -726,7 +827,7 @@ class Merger {
       const t = await this.qbit.byTag(x.tag);
       if (!t) {
         if (x.hash) await this.dropPart(j, x, I18N.t('merge.set.goneTorrent', { title: x.title }), { blame: false });
-        else if (now - j.grabbedAt > 15 * 60e3) await this.dropPart(j, x, I18N.t('merge.set.notInQbit', { title: x.title }), { code: 'torrent' });
+        else if (now - (x.addedAt || j.grabbedAt) > 15 * 60e3) await this.dropPart(j, x, I18N.t('merge.set.notInQbit', { title: x.title }), { code: 'torrent' });
         continue;
       }
       x.hash = t.hash;
@@ -798,6 +899,7 @@ class Merger {
       for (const x of live) {
         await this.dropPart(j, x, I18N.t('merge.set.stalled', { hours: st.stallHours, title: x.title }), { code: 'torrent' });
       }
+      if (j.parts.some((x) => !x.state)) return this.resumeDownload(j); // nastoupily záložní zdroje
       if (j.parts.some((x) => x.attempted)) return this.endBatch(j, [], []);
       return this.fail(j, I18N.t('merge.set.stalledNone', { hours: st.stallHours }), { retry: true, remember: false });
     }
@@ -819,8 +921,10 @@ class Merger {
     if (blame || into) store.s.ignoredGuids[x.guid] = Date.now();
     if (into) rememberBadDonor(store, this.partJob(j, x), into.reason, { into });
     else if (blame) rememberBadDonor(store, { ...this.partJob(j, x), finishedAt: Date.now() }, reason, { code });
+    this.log(j, 'warn', reason);
+    if (await this.swapPart(j, x, reason)) return;
     const rest = j.parts.filter((p) => !p.state).length;
-    this.log(j, 'warn', I18N.t('merge.set.dropped', { reason, eps: epLabel(x.episodes), rest: rest ? I18N.t('merge.set.droppedRest', { count: rest }) : '' }));
+    this.log(j, 'warn', I18N.t('merge.set.dropped', { eps: epLabel(x.episodes), rest: rest ? I18N.t('merge.set.droppedRest', { count: rest }) : '' }));
     store.save();
   }
 
@@ -961,11 +1065,11 @@ class Merger {
       } catch (e) {
         results.push({ ok: false, part, target: name, reason: e.message, donor: Boolean(e.donor), mismatch: Boolean(e.mismatch), code: e.code || null, lengthMin: e.lengthMin ?? null });
       }
-      j.results = [...prior, ...results];
+      j.results = mergeResults(prior, results);
       j.message = I18N.t('common.processed', { done: results.length, total: targets.length });
       this.ctx.store.save();
     }
-    j.results = [...prior, ...results];
+    j.results = mergeResults(prior, results);
     const ok = results.filter((r) => r.ok && !r.skipped);
     if (batch && !ok.length) return this.endBatch(j, batch, results);
     if (!ok.length && results.every((r) => r.skipped)) {
@@ -1010,7 +1114,7 @@ class Merger {
     j.importedFileIds = ok.map((r) => r.fileId);
     j.backupUntil = Date.now() + Math.max(this.st.keepBackupDays, 30) * 86400e3; // zkrátí se po úspěšném importu
     if (batch) {
-      j.doneResults = [...prior, ...results];
+      j.doneResults = mergeResults(prior, results);
       this.markBatch(j, batch, results);
     }
     this.ctx.store.save();
@@ -1029,6 +1133,7 @@ class Merger {
     const donorFailed = failed.filter((r) => r.donor);
     if (donorFailed.length && j.parts) this.rememberFailedParts(j, donorFailed, { mismatch: true });
     else if (donorFailed.length) rememberBadDonor(this.ctx.store, j, partialReason(donorFailed, results.length), failureCode(donorFailed));
+    if (batch) await this.swapFailed(j, batch, results);
     const waiting = j.parts ? j.parts.filter((x) => !x.state).length : 0;
     this.log(j, 'info', I18N.t('merge.merged', {
       done: ok.length, total: targets.length,
@@ -1053,12 +1158,13 @@ class Merger {
   // dál; jinak dokončit (něco se naimportovalo v dřívější dávce), případně celá úloha selže.
   async endBatch(j, batch, results) {
     const st = this.st;
-    j.doneResults = [...(j.doneResults || []), ...results];
+    j.doneResults = mergeResults(j.doneResults || [], results);
     j.results = j.doneResults;
     this.markBatch(j, batch, results);
     const donorFailed = results.filter((r) => !r.ok && r.donor && r.part != null);
     if (donorFailed.length) this.rememberFailedParts(j, donorFailed);
-    if (st.mergeDeleteDonor) await this.releaseParts(j, batch);
+    if (st.mergeDeleteDonor) await this.releaseParts(j, batch.filter((x) => x.state === 'processed'));
+    await this.swapFailed(j, batch, results);
     if (j.parts.some((x) => !x.state)) return this.resumeDownload(j);
     const all = j.doneResults;
     if (all.some((r) => r.ok)) return this.finishBatches(j);
@@ -1074,6 +1180,15 @@ class Merger {
     const why = [...new Set(failed.map((r) => r.reason))].join('; ');
     return this.fail(j, I18N.t('merge.nothingMerged', { why }),
       { retry: failed.every((r) => r.donor), mismatch: failed.every((r) => r.mismatch), remember: false });
+  }
+
+  // Díly dávky, se kterými sloučení neprošlo kvůli donoru (nesedí, chybí stopa): zkusit jejich záložní zdroj
+  async swapFailed(j, batch, results) {
+    for (const x of batch) {
+      if (x.state !== 'failed') continue;
+      const mine = results.filter((r) => r.part === j.parts.indexOf(x));
+      if (mine.length && mine.every((r) => !r.ok && r.donor)) await this.swapPart(j, x, x.reason);
+    }
   }
 
   // Zpátky ke stahování zbylých torrentů sady (po dávce)
@@ -1380,7 +1495,7 @@ class Merger {
       }
       // qBittorrent tag po smazání torrentu sám nemaže – bez tohohle by se ujob-* tagy hromadily v jeho seznamu
       try {
-        await this.qbit.deleteTags([...new Set([`ujob-${j.id}`, ...parts.map((x) => x.tag)])].join(','));
+        await this.qbit.deleteTags([...new Set([`ujob-${j.id}`, ...parts.flatMap((x) => [x.tag, ...(x.oldTags || [])])])].join(','));
       } catch (e) {
         this.ctx.store.log('warn', I18N.t('merge.deleteTagsFailed', { label: j.label, error: e.message }));
       }
@@ -1471,6 +1586,6 @@ class Merger {
 
 module.exports = {
   Merger, mergeCandidates, neededLang, parseEpisode, backupOriginal, assertReplaceable, isTransient, speechLangs, speedText, retimeNote,
-  releaseHash, badDonorOf, badDonorsAmong, badDonorCode, badDonorLengthMin, failureCode, rememberBadDonor, backfillBadDonors, pruneBadDonorCandidates,
+  releaseHash, badDonorOf, badDonorsAmong, indexerFailing, badDonorCode, badDonorLengthMin, failureCode, rememberBadDonor, backfillBadDonors, pruneBadDonorCandidates,
   unblockMismatchedDonors, unblockRetimableDonors, mkvAudioId,
 };
