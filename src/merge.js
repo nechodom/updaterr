@@ -799,7 +799,7 @@ class Merger {
     x.swaps = (x.swaps || 0) + 1;
     x.tag = `ujob-${j.id}-${j.parts.indexOf(x) + 1}-${x.swaps}`;
     x.history = [...(x.history || []), { title: x.title, indexer: x.indexer || null, reason }];
-    for (const k of ['state', 'reason', 'hash', 'savePath', 'hashChecked', 'filesSelected', 'shareUnlimited', 'complete', 'attempted', 'released']) delete x[k];
+    for (const k of ['state', 'reason', 'hash', 'savePath', 'hashChecked', 'filesSelected', 'shareUnlimited', 'complete', 'attempted', 'released', 'lastProgressAt', 'lastLeft']) delete x[k];
     x.progress = 0;
     const notes = [];
     const ok = await this.grabPart(j.id, x, { itemKey: j.itemKey, notes });
@@ -832,6 +832,7 @@ class Merger {
       }
       x.hash = t.hash;
       x.savePath = t.save_path;
+      x.lastProgressAt ||= now; // hodiny pro „bez pokroku“ běží každému torrentu zvlášť (i čekání na metadata)
       if (!x.shareUnlimited) {
         await this.qbit.unlimitShare(t.hash).catch(() => {});
         x.shareUnlimited = true;
@@ -865,6 +866,12 @@ class Merger {
       seeds = Math.min(seeds, Number(t.num_seeds) || 0);
       x.complete = Number(t.amount_left) === 0 || x.progress >= 1;
       if (x.complete) done++;
+      // Čekání ve frontě qBittorrentu (limit souběžných stahování) není „bez pokroku“ – hodiny běží, až se rozjede
+      const partLeft = Number(t.amount_left) || 0;
+      if (/^queued/i.test(t.state) || x.lastLeft == null || partLeft < x.lastLeft - 5e6) {
+        x.lastProgressAt = now;
+        x.lastLeft = partLeft;
+      }
     }
     const live = j.parts.filter((x) => !x.state);
     const dropped = j.parts.filter((x) => x.state === 'failed' && !x.attempted).length;
@@ -894,12 +901,14 @@ class Merger {
         : I18N.t('merge.set.batchReady', { done, total: live.length }));
       return;
     }
-    if (now - j.lastProgressAt > st.stallHours * 3600e3) {
-      // Bez pokroku: nedostažené torrenty jsou mrtvé – vynechat je; co se stáhlo v dřívějších dávkách, zůstává
-      for (const x of live) {
+    // Bez pokroku: torrent, který se stallHours nepohnul (mimo frontu qBittorrentu), je mrtvý – vynechat ho
+    // (nastoupí záložní zdroj); ostatní se stahují dál
+    const stuck = live.filter((x) => !x.complete && x.lastProgressAt && now - x.lastProgressAt > st.stallHours * 3600e3);
+    if (stuck.length) {
+      for (const x of stuck) {
         await this.dropPart(j, x, I18N.t('merge.set.stalled', { hours: st.stallHours, title: x.title }), { code: 'torrent' });
       }
-      if (j.parts.some((x) => !x.state)) return this.resumeDownload(j); // nastoupily záložní zdroje
+      if (j.parts.some((x) => !x.state)) return; // stahují se ostatní nebo nastoupily záložní zdroje
       if (j.parts.some((x) => x.attempted)) return this.endBatch(j, [], []);
       return this.fail(j, I18N.t('merge.set.stalledNone', { hours: st.stallHours }), { retry: true, remember: false });
     }
@@ -974,7 +983,7 @@ class Merger {
     j.progress = Number(t.progress) || 0;
     j.timeleft = t.eta > 0 && t.eta < 8640000 ? new Date(t.eta * 1000).toISOString().slice(11, 19) : null;
     j.message = I18N.t('merge.progress', { seeds: t.num_seeds, speed: (t.dlspeed / 1024 ** 2).toFixed(1) });
-    if (j.lastLeft == null || left < j.lastLeft - 5e6) {
+    if (/^queued/i.test(t.state) || j.lastLeft == null || left < j.lastLeft - 5e6) { // fronta qBittorrentu není „bez pokroku“
       j.lastProgressAt = now;
       j.lastLeft = left;
     }

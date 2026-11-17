@@ -1017,7 +1017,7 @@ test('sada epizod: stažené epizody se hned sloučí a naimportují, vadný tor
     m.start = async (pid, idx, opts) => { started.push([pid, idx, opts.retryOf.id]); return { id: 'next' }; };
     await tick(j); // po návratu ke stahování se počítá pokrok od teď
     assert.strictEqual(j.state, 'downloading');
-    j.lastProgressAt = Date.now() - 4 * 3600e3;
+    for (const x of j.parts) if (x.lastProgressAt) x.lastProgressAt = Date.now() - 4 * 3600e3;
     await tick(j);
     assert.strictEqual(j.parts[1].state, 'failed');
     assert.ok(store.s.ignoredGuids.e2);
@@ -1184,7 +1184,7 @@ test('sada epizod: mrtvý torrent nebo nesedící donor během stahování vyst�
     j.state = 'downloading'; // (import E03 hotový – checkImport tu nesimulujeme)
     j.parts[2].state = 'processed';
     await m.checkDownload(j); // výběr souborů nového torrentu E02, výchozí stav pokroku
-    j.lastProgressAt = Date.now() - 4 * 3600e3;
+    for (const x of j.parts) if (x.lastProgressAt) x.lastProgressAt = Date.now() - 4 * 3600e3;
     await m.checkDownload(j); // E01 bez pokroku 4 h → mrtvý → SkTorrent
     assert.strictEqual(j.parts[0].guid, 'sk1');
     assert.ok(!j.parts[0].state);
@@ -1192,6 +1192,27 @@ test('sada epizod: mrtvý torrent nebo nesedící donor během stahování vyst�
     assert.deepStrictEqual(j.parts[0].history.map((h) => h.title), ['The Grand Tour S01E01 tz']);
     assert.notStrictEqual(j.parts[0].tag, `ujob-${j.id}-1`, 'záložní torrent má vlastní štítek');
     assert.deepStrictEqual(j.parts[0].oldTags, [`ujob-${j.id}-1`]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('sada epizod: torrent čekající ve frontě qBittorrentu není mrtvý, zaseknutý se vymění a ostatní běží dál', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-fb-'));
+  try {
+    const { m, torrents } = fallbackFixture(dir);
+    const j = await m.start('p', 0);
+    await m.checkDownload(j); // výběr souborů
+    await m.checkDownload(j); // první průběh
+    torrents[j.parts[0].tag].state = 'queuedDL';
+    torrents[j.parts[1].tag].state = 'stalledDL';
+    torrents[j.parts[2].tag].amount_left = 1;
+    for (const x of j.parts) x.lastProgressAt = Date.now() - 4 * 3600e3;
+    j.parts[2].lastLeft = 2e7; // E03 se mezitím pohnula
+    await m.checkDownload(j);
+    assert.strictEqual(j.state, 'downloading');
+    assert.deepStrictEqual(j.parts.map((x) => [x.guid, x.state || null]), [['tz1', null], ['sk2', null], ['tz3', null]],
+      'jen E02 (bez pokroku mimo frontu) dostala záložní zdroj');
+    assert.match(j.parts[1].history[0].reason, /Žádný pokrok 3 h/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
