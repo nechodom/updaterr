@@ -73,6 +73,7 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+COPY public-classic ./public-classic
 VOLUME /data
 EXPOSE 8080
 USER node

@@ -9,6 +9,8 @@
   "nav.settings": "Settings",
   "nav.themeTitle": "Toggle light/dark theme",
   "nav.theme": "Toggle theme",
+  "nav.uiSwitchTitle": "Switch to the classic design",
+  "nav.uiSwitch": "Classic design",
   "common.all": "All",
   "common.search": "Search",
   "common.searchNow": "Search now",

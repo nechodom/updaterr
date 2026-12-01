@@ -107,3 +107,23 @@ test('Nastavení: volba „kdy torrent smazat“ pozná současné hodnoty a sta
   // Každá volba po výběru odpovídá sama sobě
   for (const [id, , , set] of TORRENT_MODE) assert.strictEqual(which({ ...base, ...set }), id);
 });
+
+test('přepínač vzhledu: původní web je úplný, oba mají tlačítko a server vybírá podle cookie', () => {
+  const dir = path.join(__dirname, '..');
+  const list = (d) => fs.readdirSync(path.join(dir, d), { recursive: true }).map(String).filter((f) => /\.\w+$/.test(f)).sort();
+  assert.deepStrictEqual(list('public-classic'), list('public'), 'původní vzhled má všechny soubory, které web načítá');
+  const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+  for (const [d, to] of [['public', 'classic'], ['public-classic', 'new']]) {
+    assert.match(read(`${d}/index.html`), /id="ui-switch"/, `${d}: tlačítko v záhlaví`);
+    assert.ok(read(`${d}/app.js`).includes(`ui=${to}; path=/`), `${d}: přepíná na ${to}`);
+    for (const l of ['cs', 'en']) assert.ok(JSON.parse(read(`${d}/locales/${l}.json`))['nav.uiSwitch'], `${d}/${l}: popisek`);
+  }
+  const server = read('src/server.js');
+  assert.match(server, /ui=classic/);
+  assert.match(server, /Vary: 'Cookie'/, 'stejná adresa, jiný obsah → nesmí se míchat v mezipaměti');
+  assert.match(read('Dockerfile'), /COPY public-classic \.\/public-classic/);
+  // Cookie musí sedět přesně – „ui=classical“ ani „xui=classic“ původní vzhled nezapnou
+  const re = /(?:^|;\s*)ui=classic(?:;|$)/;
+  assert.ok(re.test('a=1; ui=classic') && re.test('ui=classic; b=2'));
+  assert.ok(!re.test('ui=classical') && !re.test('xui=classic') && !re.test('ui=new'));
+});

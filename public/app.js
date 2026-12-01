@@ -185,6 +185,13 @@ $('#theme').addEventListener('click', () => {
 });
 applyThemeIcon();
 
+// Přepínač vzhledu: server podle cookie `ui` posílá nový web (public/) nebo původní z v1.3.0 (public-classic/).
+// Je to volba prohlížeče, ne nastavení aplikace – data ani API se neliší.
+$('#ui-switch')?.addEventListener('click', () => {
+  document.cookie = `ui=classic; path=/; max-age=31536000; samesite=lax`;
+  location.reload();
+});
+
 // --- Stavový řádek ----------------------------------------------------------------
 function renderPulse() {
   const ov = S.ov;

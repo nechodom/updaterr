@@ -35,6 +35,9 @@ const PORT = Number(env.PORT) || 8080;
 // Náhled / demo: jen čte knihovnu z Radarru/Sonarru, nic nestahuje, neimportuje, nemaže ani neposílá notifikace
 const READ_ONLY = /^(1|true|yes)$/i.test(env.READ_ONLY || '');
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+// Původní vzhled (web z v1.3.0) – posílá se prohlížečům s cookie ui=classic (přepínač v záhlaví)
+const CLASSIC_DIR = path.join(__dirname, '..', 'public-classic');
+const wantsClassic = (req) => /(?:^|;\s*)ui=classic(?:;|$)/.test(req.headers.cookie || '') && fs.existsSync(CLASSIC_DIR);
 
 // API klíč z proměnné, nebo z namountovaného config.xml Radarru/Sonarru
 function apiKey(name) {
@@ -608,11 +611,13 @@ async function handle(req, res) {
 
   // Statické soubory
   const rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
-  const file = path.resolve(PUBLIC_DIR, rel);
-  if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(res, 404, 'Not found');
+  const dir = wantsClassic(req) ? CLASSIC_DIR : PUBLIC_DIR;
+  const file = path.resolve(dir, rel);
+  if (!file.startsWith(dir + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(res, 404, 'Not found');
   res.writeHead(200, {
     'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
     'Cache-Control': 'no-cache',
+    Vary: 'Cookie', // stejná adresa, jiný obsah podle zvoleného vzhledu
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   });
