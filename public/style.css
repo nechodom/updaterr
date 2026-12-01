@@ -466,25 +466,9 @@ table.lib { width: 100%; border-collapse: collapse; }
 .n-state { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); }
 .n-state.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* Návrhy: jeden sloupec, řádky s rychlou akcí, jeden návrh rozbalený na místě */
-.plist { display: flex; flex-direction: column; gap: 8px; max-width: 1080px; }
-.prow { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.prow:hover { border-color: var(--border-strong); }
-.prow .thumb { flex: none; width: 34px; height: 50px; border-radius: 5px; object-fit: cover; background: var(--surface-2); display: block; }
-.prow-main { flex: 1 1 240px; min-width: 0; }
-.prow-top { display: flex; align-items: baseline; gap: 8px; }
-.prow-top h2 { margin: 0; font-size: 15px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prow-top small { color: var(--muted); font-size: 12px; white-space: nowrap; }
-.prow-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px; }
-.prow-sub > .ic { width: 12px; height: 12px; color: var(--muted); }
-.prow-best { flex: 1 1 220px; min-width: 0; color: var(--muted); font-size: 13px; }
-.prow-toggle .ic { transform: rotate(90deg); }
-.prow-open { display: flex; flex-direction: column; gap: 6px; }
-.prow-open > .proposal { margin: 0; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.prow-close { align-self: flex-end; }
-.prow-close .ic { transform: rotate(-90deg); }
-.plist-keys { margin: 4px 2px 0; font-size: 12px; color: var(--muted); }
-.plist-keys kbd { font: 600 11px var(--mono); padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; }
+/* Návrhy: všechny otevřené pod sebou, o něco těsnější než dřív */
+.plist { display: flex; flex-direction: column; gap: 12px; }
+.plist > .proposal { margin: 0; }
 
 /* Knihovna: jak daleko je od cíle – pruh je zároveň filtr */
 #lib-stats { display: block; }
@@ -526,11 +510,6 @@ table.lib { width: 100%; border-collapse: collapse; }
 .log-item:hover { text-decoration: underline; }
 .log-n { margin-left: auto; flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font: 500 12px var(--mono); }
 
-@media (max-width: 760px) {
-  .prow-best { flex-basis: 100%; order: 3; }
-  .prow > .btn { flex: 1; order: 4; }
-  .prow-toggle { order: 5; }
-}
 @media (max-width: 900px) {
   .attn-sync { margin-left: 0; width: 100%; }
 }

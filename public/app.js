@@ -337,7 +337,7 @@ function proposalCard(p) {
           ${cur.audioSource === 'nazev' ? `<span class="chip warn" title="${t('proposals.nameGuessTitle')}">${t('common.guess')}</span>` : ''}
           ${cur.audioSource === 'poslech' ? `<span class="chip ok" title="${esc(t('proposals.speechTitle', { tag: cur.tagAudio || '?', audio: cur.audio }))}">${icon('check')}${t('common.verifiedBySpeech')}</span>` : ''}</div>
         ${best.tier != null ? `${icon('arrow')}<div class="side"><span class="lbl">${t('proposals.best')}</span>${it.want?.length && meetsWant(best.tier, it.want, it.originalLanguage) ? wantChip(it.want, t('proposals.releaseHas', { tier: TIER[best.tier] })) : tierChip(best.tier)}<span class="chip">${esc(afterQuality)}</span>${it.codec ? codecChip(best.kind === 'merge' ? cur.vcodecName : best.vcodecName, best.kind !== 'merge' && best.vcodec >= CODEC_RANK[it.codec]) : ''}
-          ${best.kind === 'merge' ? `<span class="chip accent">${icon('merge')}${t('proposals.videoStays')}</span>` : ''}</div>` : ''}
+          ${best.kind === 'merge' ? `<span class="chip accent">${icon('merge')}${t('proposals.videoStays')}</span>` : `<span class="chip warn">${t('proposals.kind.replace')}</span>`}</div>` : ''}
       </div>
       <div class="options">${(p.candidates || []).map((c, i) => optionRow(p, c, i, pending)).join('')}</div>
       ${pending ? `<div class="p-foot">
@@ -351,35 +351,8 @@ function proposalCard(p) {
   </article>`;
 }
 
-// Sbalený návrh = jeden řádek: co se změní (teď → potom), nejlepší release a rovnou tlačítko.
-// Většina návrhů se tak vyřídí jedním kliknutím; šipka rozbalí všechny možnosti na místě.
-function proposalRow(p) {
-  const it = p.item || {};
-  const cur = p.current || {};
-  const c = p.candidates?.[0] || {};
-  const add = c.kind === 'merge';
-  const same = c.tier === cur.tier;
-  const from = same ? cur.quality : TIER[cur.tier];
-  const to = same ? c.quality : TIER[c.tier];
-  const approving = approvingGuid(p);
-  const off = approving ? ' disabled' : '';
-  const more = (p.candidates?.length || 1) - 1;
-  return `<article class="prow" id="pr-${p.id}" data-p="${p.id}">
-    ${it.poster ? `<img class="thumb" loading="lazy" src="${esc(it.poster)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>'}
-    <div class="prow-main">
-      <div class="prow-top"><h2>${esc(p.label)}</h2><small title="${esc(fullDate(p.updatedAt))}">${ago(p.updatedAt)}</small></div>
-      <div class="prow-sub"><span class="chip xs">${esc(from ?? '?')}</span>${icon('arrow')}<span class="chip xs ok">${esc(to ?? '?')}</span>
-        <span class="chip xs ${add ? 'accent' : 'warn'}">${add ? t('proposals.kind.add') : t('proposals.kind.replace')}</span></div>
-    </div>
-    <div class="prow-best"><span class="mono">${esc(c.indexer || '')}</span> · ${gb(c.size)} · <span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span> ${t('option.seeds')}${more > 0 ? ` · ${t('proposals.moreOptions', { n: more })}` : ''}</div>
-    <button class="btn ${add ? 'success' : 'primary'}" data-act="grab" data-p="${p.id}" data-c="${esc(c.cid)}"${off}>${approving === c.guid ? `${icon('refresh', 'spin')}<span>${t('common.verifying')}</span>` : `${icon(add ? 'merge' : 'download')}<span>${add ? t('option.addAudio') : t('common.download')}</span>`}</button>
-    <button class="icon-btn prow-toggle" data-act="psel" data-p="${p.id}" aria-expanded="false" title="${esc(t('proposals.expand'))}" aria-label="${esc(t('proposals.expandLabel', { title: p.label }))}">${icon('chevron')}</button>
-  </article>`;
-}
-
 function renderProposals() {
   const el = $('#view-proposals');
-  if (S.highlight && S.proposals.some((p) => p.id === S.highlight && p.status === 'pending')) S.propSel = S.highlight;
   const pending = S.proposals.filter((p) => p.status === 'pending');
   const settled = S.proposals.filter((p) => p.status !== 'pending');
   const kinds = {
@@ -410,18 +383,8 @@ function renderProposals() {
   } else if (!shown.length) {
     body = `<div class="card empty"><h3>${t('proposals.noneInFilter')}</h3><p>${t('proposals.tryOtherFilter')}</p></div>`;
   } else {
-    // Jeden sloupec: řádky s rychlou akcí, jeden návrh rozbalený na místě. Poprvé je rozbalený první;
-    // když rozbalený zmizí (schválen, odmítnut), rozbalí se ten, který přišel na jeho místo. null = vše sbaleno.
-    if (S.propSel !== null) {
-      let idx = shown.findIndex((p) => p.id === S.propSel);
-      if (idx < 0) idx = Math.min(S.propIdx || 0, shown.length - 1);
-      S.propIdx = idx;
-      S.propSel = shown[idx].id;
-    }
-    body = `<div class="plist">${shown.map((p) => (p.id === S.propSel
-      ? `<div class="prow-open" data-p="${p.id}"><button class="btn ghost sm prow-close" data-act="psel" data-p="${p.id}" aria-expanded="true">${icon('chevron')}${t('proposals.collapse')}</button>${proposalCard(p)}</div>`
-      : proposalRow(p))).join('')}
-      <p class="plist-keys" aria-hidden="true">${t('proposals.keys', { j: '<kbd>J</kbd>', k: '<kbd>K</kbd>' })}</p></div>`;
+    // Všechny návrhy otevřené pod sebou: každý release má své tlačítko, nic se nerozklikává
+    body = `<div class="plist">${shown.map(proposalCard).join('')}</div>`;
   }
 
   // Při obnově drž na místě kartu, kterou má uživatel zrovna na očích (nové návrhy nad ní by jinak stránku posunuly).
@@ -2016,15 +1979,6 @@ async function saveSettings(btn) {
 }
 document.addEventListener('keydown', (e) => {
   if (S.tab === 'settings' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveSettings(); }
-  // Návrhy: J / K = další / předchozí (ne při psaní, ne s modifikátory, ne když je otevřený detail nebo dialog)
-  const k = e.key.toLowerCase();
-  if (S.tab === 'proposals' && (k === 'j' || k === 'k') && !e.ctrlKey && !e.metaKey && !e.altKey && !S.drawer
-    && !/^(input|textarea|select)$/i.test(e.target.tagName) && !document.querySelector('dialog[open]')) {
-    const rows = $$('.plist > [data-p]');
-    const i = rows.findIndex((r) => r.classList.contains('prow-open'));
-    const next = rows[i < 0 ? (k === 'j' ? 0 : -1) : i + (k === 'j' ? 1 : -1)];
-    if (next) { e.preventDefault(); $('[data-act="psel"]', next).click(); }
-  }
 });
 window.addEventListener('beforeunload', (e) => { if (Object.keys(S.draft).length) e.preventDefault(); });
 
@@ -2154,14 +2108,6 @@ async function act(btn, e) {
       const sel = $('#lib-status');
       if (sel) sel.value = S.lib.status;
       return renderLibrary(false);
-    }
-    case 'psel': {
-      // Rozbalit návrh na místě; kliknutí na rozbalený ho sbalí
-      S.propSel = S.propSel === d.p ? null : d.p;
-      renderProposals();
-      const el = $(`.plist [data-p="${d.p}"]`);
-      el?.scrollIntoView({ block: 'nearest' });
-      return $('[data-act="psel"]', el)?.focus({ preventScroll: true });
     }
     case 'needleave': {
       S.needLeft = [...new Set([...(S.needLeft || []), d.id])].slice(-200);
