@@ -2130,7 +2130,9 @@ async function act(btn, e) {
       settingsFilter();
       settingsLive();
       window.scrollTo({ top: 0, behavior: 'auto' });
-      $(`#h-${d.sec}`)?.focus?.();
+      // Na telefonu je menu vodorovný pás – vybranou sekci v něm nechat vidět
+      $(`.set-nav [data-sec="${d.sec}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      $(`#h-${d.sec}`)?.focus?.({ preventScroll: true });
       return undefined;
     }
     case 'setdefault': {
