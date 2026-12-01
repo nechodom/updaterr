@@ -28,6 +28,24 @@ const smaugReleases = () => [
   rel('ext', 'The.Hobbit.The.Desolation.of.Smaug.2013.Extended.1080p.BluRay.x264-ROVERS', 1080, { seeders: 50 }),
 ];
 
+test('jen přidávat zvuk: žádná výměna souboru ani jiná verze filmu; kvalita a kodek se nehledají', () => {
+  const { itemNeeds } = require('../src/search');
+  const ctx = { store: mkStore({ mergeOnly: true }), qbit: { enabled: true } };
+  const item = smaug();
+  const releases = [...smaugReleases(), rel('czext', 'The.Hobbit.The.Desolation.of.Smaug.2013.Extended.720p.BluRay.x264.CZ-GRP', 720, { seeders: 20 })];
+  const on = evaluateReleases(item, releases, ctx);
+  assert.deepStrictEqual([on.candidates.length, on.multi.length, on.combos.length], [0, 0, 0]);
+  assert.ok(on.merges.some((m) => m.guid === 'czext'), 'donorem zvuku může být i release v nižším rozlišení');
+  const off = evaluateReleases(item, releases, { store: mkStore(), qbit: { enabled: true } });
+  assert.ok(off.candidates.length > 0, 'bez režimu se výměna nabízí dál');
+
+  const st = ctx.store.settings;
+  const full = { current: { tier: 3, res: 720, vcodec: 1, truncated: { fileMin: 10, runtimeMin: 100 } }, origLang: 'en' };
+  assert.strictEqual(itemNeeds(full, st, null, 'hevc').any, false, 'oba jazyky má → nic dalšího se nehledá');
+  assert.strictEqual(itemNeeds({ ...full, current: { ...full.current, tier: 1 } }, st).any, true, 'chybějící jazyk se hledá');
+  assert.strictEqual(itemNeeds(full, { ...st, mergeEnabled: false }, null, 'hevc').any, true, 'při vypnutém slučování režim neplatí');
+});
+
 test('verze k dabingu: CZ jen ke kino verzi → kino verze v 1080p + CZ zvuk, před výměnou za 720p', () => {
   const ctx = { store: mkStore(), qbit: { enabled: true } };
   const item = smaug();

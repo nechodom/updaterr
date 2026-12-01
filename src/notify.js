@@ -138,7 +138,7 @@ class Notifier {
     const what = I18N.t(d.type === 'merge' ? 'notify.inbox.what.merge' : d.type === 'syncfix' ? 'notify.inbox.what.syncfix' : 'notify.inbox.what.download');
     const ev = {
       grabbed: { level: 'info', title: `${I18N.t(d.type === 'merge' ? 'notify.grabbed.audio' : d.first ? 'notify.grabbed.new' : 'notify.grabbed.file')}${d.auto && !d.first ? I18N.t('notify.tag.auto') : ''}${d.retryOf ? I18N.t('notify.inbox.retry', { attempt: d.attempt }) : ''}`, text: d.title },
-      done: d.type === 'syncfix' ? { level: 'ok', title: I18N.t('notify.inbox.syncFixed'), text: d.message }
+      done: d.type === 'syncfix' ? { level: 'ok', title: I18N.t(d.mode === 'langtags' ? 'notify.inbox.langFixed' : 'notify.inbox.syncFixed'), text: d.message }
         : d.warning ? { level: 'warn', title: I18N.t('notify.inbox.doneWarn'), text: d.warning }
         : d.first ? { level: 'ok', title: I18N.t('notify.inbox.downloaded'), text: `${L.tierLabel(d.result?.tier)}${d.result?.audio ? ` (${d.result.audio}, ${d.result.quality})` : ''}` }
         : { level: 'ok', title: I18N.t(d.type === 'merge' ? 'notify.inbox.audioAdded' : 'notify.inbox.upgradeDone'), text: `${L.tierLabel(d.prev?.tier)} → ${L.tierLabel(d.result?.tier)}${d.result?.audio ? ` (${d.result.audio}, ${d.result.quality})` : ''}` },

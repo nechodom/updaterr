@@ -137,9 +137,12 @@ class QbitClient {
 
   // Bez limitu seedování (-1): globální limit s akcí „odebrat torrent (i se soubory)“ by donor smazal dřív, než se
   // zpracuje – u sady epizod hotové díly čekají na ostatní. Updaterr donor po sloučení smaže sám.
-  unlimitShare(hashes) {
+  unlimitShare(hashes) { return this.setShareLimits(hashes, { ratio: -1, minutes: -1, inactive: -1 }); }
+
+  // Limity seedování torrentu: -2 = globální nastavení qBittorrentu, -1 = bez limitu, jinak poměr / minuty
+  setShareLimits(hashes, { ratio = -2, minutes = -2, inactive = -2 } = {}) {
     return this.req('torrents/setShareLimits', { method: 'POST',
-      form: new URLSearchParams({ hashes, ratioLimit: '-1', seedingTimeLimit: '-1', inactiveSeedingTimeLimit: '-1' }) });
+      form: new URLSearchParams({ hashes, ratioLimit: String(ratio), seedingTimeLimit: String(minutes), inactiveSeedingTimeLimit: String(inactive) }) });
   }
 
   addTags(hashes, tags) { return this.req('torrents/addTags', { method: 'POST', form: new URLSearchParams({ hashes, tags }) }); }

@@ -284,4 +284,4 @@ class LangChecker {
   }
 }
 
-module.exports = { speechOpts, needsCheck, unverified, applyLangCheck, heardTier, verify, prune, LangChecker, sameIds };
+module.exports = { speechOpts, checkFile, needsCheck, unverified, applyLangCheck, heardTier, verify, prune, LangChecker, sameIds };

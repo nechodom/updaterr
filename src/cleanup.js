@@ -4,6 +4,7 @@
 // a Radarr/Sonarr „Remove completed“ čeká, až je qBittorrent zastaví – takže by seedovaly navždy.
 // Prochází i starší hotová stahování, takže po zapnutí uklidí i to, co v qBittorrentu zůstalo z dřívějška.
 const { t: tr } = require('./i18n');
+const { satisfied } = require('./seeding');
 
 const hashOf = (x) => String(x || '').toLowerCase();
 const partsOf = (d) => d.parts || [{ downloadId: d.downloadId }];
@@ -11,14 +12,15 @@ const partsOf = (d) => d.parts || [{ downloadId: d.downloadId }];
 /**
  * Rozhodne, které torrenty smazat. `downloads` = záznamy stahování, `torrents` = torrents/info z qBittorrentu,
  * `busy` = hashe, které zrovna používá jiná běžící úloha (nesahat). Vrací [{ d, hashes }] – `hashes` může být
- * prázdné (v qBittorrentu už nic není), záznam se pak jen označí jako uklizený.
+ * prázdné (v qBittorrentu už nic není), záznam se pak jen označí jako uklizený. `seeded(t, d)` = torrent už splnil
+ * požadavky indexeru na seedování (jinak se nechá a zkusí příště).
  */
-function plan(downloads, torrents, busy) {
+function plan(downloads, torrents, busy, seeded = () => true) {
   // Jen úplně stažené torrenty, přidané nejpozději při dokončení úlohy (stejný hash mohl někdo stáhnout znovu)
   const byHash = new Map(torrents.map((t) => [hashOf(t.hash), t]));
   const removable = (h, d) => {
     const t = byHash.get(h);
-    return t && Number(t.progress) >= 1 && !(d.finishedAt && t.added_on && t.added_on * 1000 > d.finishedAt);
+    return t && Number(t.progress) >= 1 && !(d.finishedAt && t.added_on && t.added_on * 1000 > d.finishedAt) && seeded(t, d);
   };
   const out = [];
   for (const d of downloads) {
@@ -39,7 +41,7 @@ class TorrentCleanup {
 
   async tick() {
     const { store, qbit, downloads, merger } = this.ctx;
-    if (!store.settings.qbitRemoveImported || !qbit?.enabled) return;
+    if (!store.settings.qbitRemoveImported || store.settings.qbitKeepTorrents || !qbit?.enabled) return;
     const all = Object.values(store.s.downloads);
     if (!all.some((d) => d.state === 'done' && !d.torrentsRemoved)) return;
     const busy = new Set([
@@ -47,7 +49,15 @@ class TorrentCleanup {
       ...merger.active().flatMap((j) => (j.parts || [j]).map((x) => hashOf(x.hash))),
     ].filter(Boolean));
     const torrents = (await qbit.req('torrents/info')) || [];
-    const todo = plan(all, torrents, busy);
+    // Požadavky indexerů na seedování (seedRespectIndexer): u seriálu se bere delší z dob (epizoda × balík sezóny)
+    const crit = new Map();
+    if (store.settings.seedRespectIndexer && this.ctx.seeding) {
+      for (const d of all) {
+        if (d.state !== 'done' || d.torrentsRemoved) continue;
+        crit.set(d, await this.ctx.seeding.criteria(d.app, d.indexerId ?? d.candidate?.indexerId, { pack: d.app === 'sonarr' }));
+      }
+    }
+    const todo = plan(all, torrents, busy, (t, d) => satisfied(t, crit.get(d)));
     const removed = [];
     for (const { d, hashes } of todo) {
       if (hashes.length) {

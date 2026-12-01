@@ -696,7 +696,7 @@ function langCheckHtml(it) {
     <p style="margin:0 0 8px">${lc.corrected ? `<span class="warn-text">${icon('alert')}${t('langcheck.wrong', { tier: `<b>${czOrig(lc.tier, it.originalLanguage) ? PRI_ORIG_PAREN : TIER[lc.tier]}</b>` })}</span>` : `<span class="chip ok">${icon('check')}${t('langcheck.ok')}</span>`}
       <span class="muted small">${ago(lc.at)}${lc.sampled > 1 ? `, ${t('langcheck.sampled', { n: lc.sampled })}` : ''}</span></p>
     <dl class="kv">${rows}</dl>
-    <div style="margin-top:10px">${btn}</div></div>`;
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${btn}${it.langFixable && !['fixing', 'downloading'].includes(it.status) ? `<button class="btn sm primary" data-act="langfix" data-key="${esc(it.key)}" title="${esc(t('langfix.btnTitle'))}">${icon('zap')}${t('langfix.btn')}</button>` : ''}</div></div>`;
 }
 
 // Donory, se kterými sloučení zvuku neprošlo – znovu se nestahují (ani pod jiným indexerem / magnetem)
@@ -938,7 +938,7 @@ function jobSide(j) {
 
 function jobRow({ id, j, tries }, { clock = false } = {}) {
   const open = S.act.open.has(id);
-  const typeChip = j.type === 'syncfix' ? `<span class="chip xs warn">${t('activity.type.syncfixShort')}</span>` : j.type === 'merge' ? `<span class="chip xs accent">${t('activity.type.mergeShort')}</span>`
+  const typeChip = j.type === 'syncfix' ? `<span class="chip xs warn">${j.mode === 'langtags' ? t('activity.type.langfix') : t('activity.type.syncfixShort')}</span>` : j.type === 'merge' ? `<span class="chip xs accent">${t('activity.type.mergeShort')}</span>`
     : j.first ? `<span class="chip xs accent" title="${esc(t('activity.type.firstTitle'))}">${t('activity.type.first')}</span>` : '';
   const cancellable = j.active && !['processing', 'importing'].includes(j.state);
   const tm = j.active ? j.grabbedAt : jobEnd(j);
@@ -1114,7 +1114,7 @@ function bkAdded(b) {
 
 function backupCard(b) {
   const shared = b.size - b.exclusive;
-  const typeChip = b.type === 'syncfix' ? `<span class="chip warn">${icon('zap')}${t('activity.type.syncfix')}</span>`
+  const typeChip = b.type === 'syncfix' ? `<span class="chip warn">${icon('zap')}${b.mode === 'langtags' ? t('activity.type.langfix') : t('activity.type.syncfix')}</span>`
     : b.type === 'merge' ? `<span class="chip accent">${icon('merge')}${t('activity.type.merge')}</span>`
     : `<span class="chip">${t('backups.noRecord')}</span>`;
   const keepVal = b.keep === 'forever' ? 'forever' : b.keep === 'custom' ? 'custom' : 'auto';
@@ -1347,6 +1347,10 @@ const SETTINGS_UI = [
         { k: 'forceImport', label: t('settings.field.forceImport.label'), help: t('settings.field.forceImport.help'), warn: true },
         { k: 'qbitRemoveImported', label: t('settings.field.qbitRemoveImported.label'), help: t('settings.field.qbitRemoveImported.help'), need: 'qbit' },
       ] },
+      { title: t('settings.download.group.seeding'), fields: [
+        { k: 'seedRespectIndexer', label: t('settings.field.seedRespectIndexer.label'), help: t('settings.field.seedRespectIndexer.help'), need: 'qbit' },
+        { k: 'qbitKeepTorrents', label: t('settings.field.qbitKeepTorrents.label'), help: t('settings.field.qbitKeepTorrents.help'), need: 'qbit' },
+      ] },
     ] },
   { id: 'first', icon: 'sparkles', title: t('settings.first.title'), nav: t('settings.first.nav'), lead: t('settings.first.lead', LP),
     master: { k: 'firstGrab', label: t('settings.field.firstGrab.label'), help: t('settings.field.firstGrab.help') },
@@ -1364,6 +1368,7 @@ const SETTINGS_UI = [
     master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'qbit' },
     groups: [
       { fields: [
+        { k: 'mergeOnly', label: t('settings.field.mergeOnly.label'), help: t('settings.field.mergeOnly.help'), dep: 'mergeEnabled' },
         { k: 'mergePrimaryDefault', label: t('settings.field.mergePrimaryDefault.label', LP), dep: 'mergeEnabled' },
         { k: 'mergeCredit', label: t('settings.field.mergeCredit.label'), help: t('settings.field.mergeCredit.help', { name: ucFirst(langName(LANG.pri) || '') }), dep: 'mergeEnabled' },
         { k: 'mergeMaxDonorGB', label: t('settings.field.mergeMaxDonorGB.label'), help: t('settings.field.mergeMaxDonorGB.help'), unit: 'GB', min: 1, dep: 'mergeEnabled' },
@@ -1944,6 +1949,23 @@ async function act(btn, e) {
       return busy(btn, async () => {
         await api('POST', `items/${encodeURIComponent(d.key)}/syncfix`);
         toast(t('toast.fixing'));
+        await refreshAll();
+      }, t('common.starting'));
+    }
+    case 'langfix': {
+      const it = S.items.find((i) => i.key === d.key);
+      if (!it?.langFixable) return undefined;
+      const tag = (l) => LANG_NAME(l) || l || t('langcheck.noTag');
+      const fixes = [...new Set((it.langCheck?.files || []).flatMap((f) => f.tracks.filter((tr) => tr.corrected && tr.used && tr.used !== tr.tag).map((tr) => `${tag(tr.tag)} → ${tag(tr.used)}`)))];
+      const ok = await confirmDialog({
+        title: t('confirm.langfix.title'),
+        text: t('confirm.langfix.text', { fixes: fixes.join(', '), app: it.app === 'sonarr' ? 'Sonarr' : 'Radarr', days: S.settings?.settings?.keepBackupDays ?? 7 }),
+        ok: t('confirm.langfix.ok'),
+      });
+      if (!ok) return undefined;
+      return busy(btn, async () => {
+        await api('POST', `items/${encodeURIComponent(d.key)}/langfix`);
+        toast(t('toast.langfixStarted'));
         await refreshAll();
       }, t('common.starting'));
     }

@@ -362,6 +362,26 @@ položky s počtem. Kliknutí vede rovnou na místo (návrh, řádek v Aktivitě
 Uchovává se posledních 300 oznámení, nejdéle 60 dní.
 </details>
 
+<details>
+<summary><b>Seedování, privátní trackery a režim „jen zvuk“</b></summary>
+
+- **Dodržet požadavky indexerů na seedování** (`seedRespectIndexer`, ve výchozím stavu vypnuto): dostažený torrent
+  se smaže až po dosažení poměru **nebo** doby seedování, které má jeho indexer nastavené v Radarru/Sonarru (hodnoty
+  tam synchronizuje Prowlarr). Do té doby zůstává v qBittorrentu i se soubory, pak ho Updaterr odebere. Platí pro
+  donory zvuku i pro torrenty uklízené po importu. Indexer bez požadavků se chová jako dosud.
+- **Nikdy nemazat torrenty** (`qbitKeepTorrents`, ve výchozím stavu vypnuto): Updaterr nikdy neodebere torrent ani
+  jeho soubory – po sloučení, po importu, ani po nepovedené nebo zrušené úloze. Odebrání je na tobě nebo na
+  automatice qBittorrentu. Torrenty, které zůstávají, dostanou zpět limity seedování (donory se přidávají bez
+  limitů, aby je qBittorrent neodebral dřív, než se zpracují).
+- **Jen přidávat zvuk, nikdy neměnit video** (`mergeOnly`, ve výchozím stavu vypnuto): návrhy jen doplní chybějící
+  jazyk do souboru, který už máš. Žádná výměna celého souboru, žádná jiná verze filmu, žádné hledání lepší kvality
+  nebo kodeku – kvalitu videa nech na Radarru/Sonarru. Donorem zvuku může být i release v nižším rozlišení.
+- **Opravit značky jazyka** (tlačítko u ověření poslechem): když si je Whisper jistý, že značka stopy nesedí
+  (např. ruština označená jako angličtina), zapíše se do stopy správný jazyk. Spouští se jen po potvrzení, nic se
+  nepřekódovává, originál se zazálohuje a nepřepisuje (seedovaný hardlink zůstane nedotčený) a nový soubor se
+  naimportuje přes Radarr/Sonarr, takže si znovu načtou informace o souboru.
+</details>
+
 ## Napojení
 
 ### Telegram (doporučeno – tlačítka „Stáhnout“ přímo ve zprávě)

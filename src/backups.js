@@ -158,7 +158,7 @@ class Backups {
         const keep = !j ? 'orphan' : j.backupKeep === 'forever' ? 'forever' : j.backupCustom ? 'custom' : 'auto';
         out.push({
           id, dir, keep,
-          type: j?.type || null, app: j?.app || null, itemKey: j?.itemKey || null,
+          type: j?.type || null, mode: j?.mode || null, app: j?.app || null, itemKey: j?.itemKey || null,
           label: j?.label || id, title: j?.title || null,
           state: j?.state || null, active: Boolean(j?.active),
           finishedAt: j?.finishedAt || null,

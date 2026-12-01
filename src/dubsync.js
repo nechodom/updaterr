@@ -17,6 +17,9 @@ const { refreshItem } = require('./library');
 const { backupOriginal, assertReplaceable, isTransient } = require('./merge');
 const { itemLabel } = require('./search');
 const I18N = require('./i18n');
+const S = require('./speech');
+const LC = require('./langcheck');
+const LANGS = require('./languages');
 
 const CHECK_OPTS = { maxOffsetSec: 10, earlyStop: true, lowPriority: true };
 const MEASURE_OPTS = { maxOffsetSec: 10 };                        // před opravou: všech 8 míst
@@ -298,6 +301,36 @@ class DubSync {
     return j;
   }
 
+  // Oprava značek jazyka podle poslechu (langcheck.js): stopa označená „eng“, ve které Whisper slyší jiný jazyk,
+  // dostane správnou značku. Běží jako oprava synchronizace – nový soubor (stopy beze změny, bez překódování),
+  // záloha originálu a import přes Radarr/Sonarr, který si pak znovu načte informace o souboru. Původní soubor
+  // se nepřepisuje, takže hardlink seedovaného torrentu zůstane nedotčený.
+  startLangFix(itemKey) {
+    const { store } = this.ctx;
+    const item = store.s.items[itemKey];
+    if (!item) throw Object.assign(new Error(I18N.t('err.itemNotFound')), { status: 404 });
+    if (this.ctx.busyKeys().has(item.key)) throw new Error(I18N.t('err.itemBusyAny'));
+    if (!langFixable(item)) throw new Error(I18N.t('langfix.nothingToFix'));
+    const staging = stagingFor(this.st, item.app);
+    if (!staging) throw new Error(I18N.t('err.noStagingDir'));
+    const fixes = [...new Set(item.langCheck.files.flatMap((f) => f.tracks.filter(wrongTag).map(fixLabel)))];
+    const id = newId();
+    const j = {
+      id, type: 'syncfix', mode: 'langtags',
+      itemKey: item.key, label: itemLabel(item), app: item.app, arrId: item.arrId, season: item.season,
+      title: I18N.t('langfix.title', { fixes: fixes.join(', ') }),
+      fileIds: [...item.current.fileIds],
+      prev: { tier: item.current.tier, audio: item.current.audio, quality: item.current.quality },
+      dir: path.join(staging, `sync-${id}`),
+      grabbedAt: Date.now(), state: 'queued', active: true, progress: 0,
+    };
+    store.s.syncFixes[id] = j;
+    this.log(j, 'info', I18N.t('langfix.start', { fixes: fixes.join(', ') }));
+    store.save();
+    setImmediate(() => this.tick().catch((e) => store.log('error', e.message)));
+    return j;
+  }
+
   // Hromadná oprava: založí opravu pro všechny posunuté položky (nebo jen pro `keys`), které zrovna nic nedělají.
   // Úlohy pak běží po jedné (tick je zpracovává postupně).
   startAll(keys = null) {
@@ -363,7 +396,8 @@ class DubSync {
     const { store } = this.ctx;
     const st = this.st;
     j.state = 'processing';
-    j.message = I18N.t('sync.measuring');
+    const tags = j.mode === 'langtags';
+    j.message = I18N.t(tags ? 'langfix.preparing' : 'sync.measuring');
     store.save();
     const item = store.s.items[j.itemKey];
     if (!item) return this.fail(j, I18N.t('err.itemGone'));
@@ -378,7 +412,7 @@ class DubSync {
     const results = [];
     for (const t of targets) {
       try {
-        results.push({ ok: true, ...(await this.fixOne(j, t)) });
+        results.push({ ok: true, ...(await (tags ? this.tagOne(j, t, item) : this.fixOne(j, t))) });
       } catch (e) {
         results.push({ ok: false, target: t.name, reason: e.message });
       }
@@ -392,7 +426,7 @@ class DubSync {
     // Nová měření (i ta, kde se nakonec nic neopravovalo) rovnou k položce
     const sc = (item.syncCheck ??= { files: {} });
     sc.files ??= {};
-    for (const r of results.filter((x) => x.ok && x.skipped)) {
+    for (const r of tags ? [] : results.filter((x) => x.ok && x.skipped)) {
       sc.files[r.fileId] = { at: new Date().toISOString(), ok: true, offsetMs: r.offsetMs, matched: r.matched, name: r.target, track: r.track, ref: r.ref };
     }
     this.updateSummary(item);
@@ -401,10 +435,10 @@ class DubSync {
       if (results.every((r) => r.ok)) {
         this.cleanup(j);
         Object.assign(j, { active: false, state: 'done', finishedAt: Date.now(), progress: 1 });
-        this.log(j, 'info', I18N.t('sync.nothingToFix'));
+        this.log(j, 'info', I18N.t(tags ? 'langfix.nothingToFix' : 'sync.nothingToFix'));
         return;
       }
-      return this.fail(j, I18N.t('sync.fixFailedAll', { why: [...new Set(results.filter((r) => !r.ok).map((r) => r.reason))].join('; ') }));
+      return this.fail(j, I18N.t(tags ? 'langfix.failedAll' : 'sync.fixFailedAll', { why: [...new Set(results.filter((r) => !r.ok).map((r) => r.reason))].join('; ') }));
     }
 
     // Záloha originálů jako u slučování; bez zálohy se neimportuje
@@ -430,7 +464,7 @@ class DubSync {
     j.importedFileIds = ok.map((r) => r.fileId);
     j.backupUntil = Date.now() + Math.max(st.keepBackupDays, 30) * 86400e3; // zkrátí se po úspěšném importu
     const failed = results.filter((r) => !r.ok);
-    this.log(j, 'info', I18N.t('sync.fixed', {
+    this.log(j, 'info', I18N.t(tags ? 'langfix.fixed' : 'sync.fixed', {
       done: ok.length, total: targets.length,
       failed: failed.length ? I18N.t('sync.fixedFailed', { list: failed.map((r) => `${r.target} – ${r.reason}`).join('; ') }) : '',
     }));
@@ -499,6 +533,51 @@ class DubSync {
     };
   }
 
+  // Jeden soubor: značky stop podle poslechu. U seriálu se poslouchaly jen vzorky – ostatní epizody se poslechnou teď.
+  async tagOne(j, t, item) {
+    const p = await A.probe(t.path);
+    let tracks = (item.langCheck?.files || []).find((f) => String(f.id) === String(t.fileId))?.tracks;
+    if (!tracks) {
+      if (!S.available()) throw new Error(I18N.t('server.err.noSpeech'));
+      j.message = I18N.t('langfix.listening', { name: t.name });
+      tracks = (await LC.checkFile({ id: t.fileId, path: t.path }, item.origLang, LC.speechOpts(this.st))).tracks;
+    }
+    const fixes = tracks.filter(wrongTag)
+      .map((x) => ({ a: p.audio.find((a) => a.index === x.index), from: x.tag, to: x.used }))
+      .filter((f) => f.a && f.a.lang !== f.to);
+    const base = { target: t.name, fileId: t.fileId };
+    if (!fixes.length) return { ...base, skipped: true };
+    assertReplaceable(t.path);
+
+    const outDir = path.join(j.dir, 'out');
+    fs.mkdirSync(outDir, { recursive: true });
+    const out = path.join(outDir, t.name.replace(/\.[^.]+$/, '') + '.mkv');
+    const info = JSON.parse(await A.run('mkvmerge', ['-J', t.path]));
+    const aTracks = (info.tracks || []).filter((x) => x.type === 'audio');
+    if (aTracks.length !== p.audio.length) throw new Error(I18N.t('sync.trackCountMismatch'));
+    const args = ['-o', out, '--enable-legacy-font-mime-types'];
+    for (const f of fixes) args.push('--language', `${aTracks[f.a.audioIndex].id}:${LANGS.tagOf(f.to)}`);
+    args.push(t.path);
+    j.message = I18N.t('sync.creating', { name: t.name });
+    j.phase = 'fix';
+    await A.run('mkvmerge', args, { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
+
+    // Kontrola výsledku: video, délka, počet stop, opravené značky sedí a ostatní se nezměnily
+    j.message = I18N.t('sync.verifying', { name: t.name });
+    const op = await A.probe(out);
+    if (!op.video) throw new Error(I18N.t('merge.resultNoVideo'));
+    if (op.duration < p.duration - 2) throw new Error(I18N.t('merge.resultShorter', { out: op.duration.toFixed(0), orig: p.duration.toFixed(0) }));
+    const want = p.audio.map((a) => fixes.find((f) => f.a === a)?.to ?? a.lang);
+    if (op.audio.length !== want.length || op.audio.some((a, i) => a.lang !== want[i])) throw new Error(I18N.t('sync.resultTracksMismatch'));
+    // Jazyky souboru pro Radarr/Sonarr podle opravených stop (když je neznají, nechat původní)
+    let langs = [];
+    try { langs = await this.client(j.app).languageObjs(want.filter((l) => l && l !== 'other')); } catch { /* zůstanou původní */ }
+    return {
+      ...base, out, outSize: op.size, path: t.path, retagged: fixes.map((f) => fixLabel({ tag: f.from, used: f.to })),
+      quality: t.quality, languages: langs.length ? langs : t.languages, releaseGroup: t.releaseGroup, episodeIds: t.episodeIds,
+    };
+  }
+
   async checkImport(j) {
     const { store, notify } = this.ctx;
     const now = Date.now();
@@ -510,6 +589,16 @@ class DubSync {
       const item = store.s.items[j.itemKey] || item0;
       item.current = current;
       const done = (j.results || []).filter((r) => r.ok && !r.skipped);
+      if (j.mode === 'langtags') {
+        // Nové soubory: ověření poslechem se k nim udělá znovu (langcheck), synchronizace se přeměří
+        this.enqueue(item.key);
+        j.result = { tier: cur.tier, audio: cur.audio, quality: cur.quality };
+        this.cleanup(j);
+        Object.assign(j, { active: false, state: 'done', finishedAt: now, progress: 1, backupUntil: now + this.st.keepBackupDays * 86400e3 });
+        this.log(j, 'info', I18N.t('langfix.done', { fixes: [...new Set(done.flatMap((r) => r.retagged || []))].join(', '), count: this.st.keepBackupDays, dir: j.backupDir }));
+        notify.download(j, 'done').catch(() => {});
+        return;
+      }
       const sc = (item.syncCheck ??= { files: {} });
       sc.files ??= {};
       if (j.app === 'radarr' && done[0]) {
@@ -551,9 +640,20 @@ class DubSync {
     this.cleanup(j);
     if (j.backupDir && !j.backupUntil) j.backupUntil = Date.now() + 86400e3;
     Object.assign(j, { active: false, state: 'failed', finishedAt: Date.now() });
-    this.log(j, 'warn', I18N.t('sync.failed', { reason }));
+    this.log(j, 'warn', I18N.t(j.mode === 'langtags' ? 'langfix.failed' : 'sync.failed', { reason }));
     notify.download(j, 'failed').catch(() => {});
   }
 }
 
-module.exports = { DubSync, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset };
+// Stopa, u které poslech jistě odporuje značce (nejisté případy – blízké jazyky – se neopravují)
+const wrongTag = (x) => Boolean(x.corrected && x.used && x.used !== 'other' && x.used !== x.tag);
+const fixLabel = (x) => `${x.tag ? LANGS.tagOf(x.tag) : '?'} → ${LANGS.tagOf(x.used)}`;
+
+// Položka má pro současné soubory ověření poslechem, které našlo špatně označenou stopu
+function langFixable(item) {
+  const lc = item?.langCheck;
+  return Boolean(lc && !lc.error && !item.missing && LC.sameIds(lc.fileIds, item.current?.fileIds)
+    && (lc.files || []).some((f) => (f.tracks || []).some(wrongTag)));
+}
+
+module.exports = { DubSync, langFixable, wrongTag, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset };

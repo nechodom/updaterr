@@ -9,7 +9,7 @@ const { syncLibrary } = require('./library');
 const { Searcher, itemNeeds, itemLabel, rejectProposal, proposalKeys, candId } = require('./search');
 const { Downloads } = require('./downloads');
 const { Merger } = require('./merge');
-const { DubSync, syncable } = require('./dubsync');
+const { DubSync, syncable, langFixable } = require('./dubsync');
 const { Backups } = require('./backups');
 const LC = require('./langcheck');
 const speech = require('./speech');
@@ -17,6 +17,7 @@ const gpu = require('./gpu');
 const { QbitClient } = require('./qbit');
 const { StallGuard } = require('./stalled');
 const { TorrentCleanup } = require('./cleanup');
+const { Seeding } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
 const { attachJobs } = require('./jobs');
@@ -66,6 +67,7 @@ ctx.merger = new Merger(ctx);
 ctx.dubsync = new DubSync(ctx);
 ctx.langChecker = new LC.LangChecker(ctx);
 ctx.stallGuard = new StallGuard(ctx);
+ctx.seeding = new Seeding(ctx);
 ctx.torrentCleanup = new TorrentCleanup(ctx);
 ctx.backups = new Backups(ctx);
 ctx.firstGrab = new FirstGrab(ctx);
@@ -120,6 +122,7 @@ function itemView(it) {
     lastSearchedAt: it.lastSearchedAt, lastResult: it.lastResult, ignoredUntil: it.ignoredUntil,
     proposalId: proposal?.id || null, downloadId: dl?.id || null, watch: W.watchOf(store, it), want, codec,
     sync: ctx.dubsync.summary(it), syncable: syncable(it), syncQueued: ctx.dubsync.queued(it.key),
+    langFixable: langFixable(it),
     langCheck: it.langCheck ? { ...it.langCheck, fileIds: undefined } : null, langChecking: ctx.langChecker.current === it.key,
     badDonors: ctx.merger.badDonorsOf(it.key),
   };
@@ -355,6 +358,11 @@ route('POST', '/api/items/:key/syncfix', (req, { params }) => {
 });
 
 // Hromadná oprava synchronizace: `keys` = položky zobrazené ve filtru (bez nich všechny posunuté)
+route('POST', '/api/items/:key/langfix', (req, { params }) => {
+  const j = ctx.dubsync.startLangFix(params.key);
+  return { download: { id: j.id, type: j.type, title: j.title } };
+});
+
 route('POST', '/api/syncfix-all', async (req) => {
   const { keys } = await readBody(req);
   const { started, skipped } = ctx.dubsync.startAll(Array.isArray(keys) ? keys : null);
@@ -655,6 +663,7 @@ async function main() {
   setTimeout(backupsTick, 2 * 60e3);
   setInterval(backupsTick, 10 * 60e3);
   setInterval(() => ctx.stallGuard.tick().catch((e) => store.log('error', I18N.t('server.stallError', { error: e.message }))), 60_000);
+  setInterval(() => ctx.seeding.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 5 * 60e3);
   setInterval(() => ctx.torrentCleanup.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 2 * 60e3);
   // První stažení nově přidaných: co nově chybí, každou minutu (webhook přidání to urychlí)
   const firstGrabError = (e) => store.log('error', I18N.t('server.firstGrabError', { error: e.message }));

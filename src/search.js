@@ -95,9 +95,14 @@ function expireStaleProposals(ctx) {
 }
 
 // want – hledané jazyky položky (W.wantOf), null = oba jazyky; codec – hledaný formát videa (W.codecOf), null = neřešit
+// Režim „jen přidávat zvuk“: obraz stávajícího souboru se nikdy nemění – kvalitu videa řídí Radarr/Sonarr
+const mergeOnly = (settings) => Boolean(settings.mergeEnabled && settings.mergeOnly);
+
 function itemNeeds(item, settings, want = null, codec = null) {
   const c = item.current || {};
   const lang = L.wantScore(c.tier, want, item.origLang) < 3;
+  // lepší kvalitu, novější kodek ani náhradu useknutého souboru přidání zvuku nevyřeší
+  if (mergeOnly(settings)) return { lang, quality: false, codec: false, broken: false, any: lang };
   const quality = settings.qualityUpgrades && c.res > 0 && c.res < settings.maxResolution;
   // kodek, který MediaInfo neuvádí (null), se neřeší – nevíme, jestli je starší
   const vcodec = Boolean(codec) && c.vcodec != null && c.vcodec < C.wantRank(codec);
@@ -403,6 +408,8 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
 
   const merges = mergeCandidates(item, releases, ctx, { HARD_REJECT, rejectionsOf, isLocalIndexer });
   // Dabing ke stávající verzi (sloučení bez jiného střihu) je lepší než výměna verze – tu pak nenabízet
+  // Jen přidávat zvuk: žádná výměna celého souboru (ani za jinou verzi filmu s dabingem – cutmatch)
+  if (mergeOnly(st)) return { candidates: [], multi: [], merges, combos: [], stats };
   const combos = merges.some((m) => !m.otherCut) ? [] : cutMatchCandidates(item, releases, ctx);
   return { candidates: rank(out, wantCodec), multi: rank(multi, wantCodec), merges, combos, stats };
 }
@@ -891,7 +898,7 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
   let top = withCutMatch(arrange(candidates.slice(0, st.candidatesPerProposal), merges), combos);
 
   // Žádný balík → zkusit sadu jednotlivých epizod; žádný donor s celou sérií → přidat zvuk z torrentů epizod
-  const wantSet = item.app === 'sonarr' && st.episodeSets && !candidates.length && !multi.length && !merges.length;
+  const wantSet = item.app === 'sonarr' && st.episodeSets && !mergeOnly(st) && !candidates.length && !multi.length && !merges.length;
   const wantMergeSet = !merges.length && mergeSetPossible(ctx, item) && releases.some((r) => !r.fullSeason);
   if (wantSet || wantMergeSet) {
     try {

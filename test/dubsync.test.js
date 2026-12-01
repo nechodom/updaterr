@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const A = require('../src/audio');
-const { DubSync, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset } = require('../src/dubsync');
+const { DubSync, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset, langFixable } = require('../src/dubsync');
 const { DEFAULT_SETTINGS } = require('../src/store');
 
 const anchor = (at, offsetMs, z = 20) => ({ at, offsetMs, z });
@@ -279,6 +279,91 @@ test('oprava – změří, posune CZ přes mkvmerge --sync, ověří, zazálohuj
     assert.strictEqual(sync.summary(item).warn, false);
     assert.ok(!fs.existsSync(j.dir), 'pracovní adresář uklizen');
     assert.ok(fs.existsSync(backup), 'záloha zůstává');
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Poslech: stopa označená „eng“ je ve skutečnosti ruská (jistě), druhá je jen nejistá (blízký jazyk)
+const heardRu = (extra = {}) => ({
+  fileIds: [899], at: new Date().toISOString(), corrected: true, tier: 1, audio: 'cze/rus', sampled: 1,
+  files: [{ id: 899, name: 'x.mkv', tier: 1, tracks: [
+    { index: 1, tag: 'cs', detected: 'cs', used: 'cs', corrected: false },
+    { index: 2, tag: 'en', detected: 'ru', used: 'ru', corrected: true },
+  ] }],
+  ...extra,
+});
+
+test('značky jazyka – opravit jde jen jistě špatně označená stopa na současných souborech', () => {
+  const { item } = setup();
+  assert.strictEqual(langFixable(item), false, 'bez ověření poslechem');
+  item.langCheck = heardRu();
+  assert.strictEqual(langFixable(item), true);
+  assert.strictEqual(langFixable({ ...item, langCheck: heardRu({ fileIds: [1] }) }), false, 'ověření patří jinému souboru');
+  const doubt = heardRu();
+  doubt.files[0].tracks[1] = { index: 2, tag: 'cs', detected: 'sk', used: 'cs', corrected: false, doubtful: true };
+  assert.strictEqual(langFixable({ ...item, langCheck: doubt }), false, 'nejistý poslech se neopravuje');
+});
+
+test('značky jazyka – mkvmerge --language jen u špatné stopy, ověření, záloha a import; originál se nepřepisuje', async () => {
+  const { dir, file, movieFile, ctx, commands, item, logs } = setup();
+  item.langCheck = heardRu();
+  const sync = new DubSync(ctx);
+  assert.throws(() => new DubSync(ctx).startLangFix('radarr:nic'), /neexistuje/);
+  const mkv = [];
+  await withAudioMocks({
+    probe: async (f) => {
+      const p = probeOf(f);
+      if (f !== file) p.audio[1].lang = 'ru'; // výsledek má opravenou značku
+      return p;
+    },
+    checkSync: async () => ({ ok: true, offsetMs: 0, matched: '5/5' }), // jen přeměření nového souboru na pozadí
+    run: async (cmd, args) => {
+      assert.strictEqual(cmd, 'mkvmerge');
+      if (args[0] === '-J') return JSON.stringify({ tracks: [{ id: 0, type: 'video' }, { id: 1, type: 'audio' }, { id: 2, type: 'audio' }, { id: 3, type: 'subtitles' }] });
+      mkv.push(args);
+      fs.writeFileSync(args[1], 'retagged');
+      return '';
+    },
+  }, async () => {
+    const j = sync.startLangFix(item.key);
+    assert.strictEqual(j.type, 'syncfix');
+    assert.strictEqual(j.mode, 'langtags');
+    assert.match(j.title, /eng → rus/);
+    assert.throws(() => sync.startLangFix(item.key), /právě běží/);
+    await sync.tick();
+    assert.strictEqual(j.state, 'importing', j.message);
+    assert.deepStrictEqual(mkv[0].slice(2), ['--enable-legacy-font-mime-types', '--language', '2:rus', file], 'mění se jen značka druhé stopy (TID 2), nic se nepřekódovává');
+    assert.deepStrictEqual(j.results[0].retagged, ['eng → rus']);
+    const backup = path.join(ctx.store.settings.stagingDir, 'backup', j.id, path.basename(file));
+    assert.strictEqual(fs.statSync(backup).ino, fs.statSync(file).ino, 'záloha = hardlink originálu');
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), 'original', 'knihovní soubor (a hardlink torrentu) zůstal nedotčený');
+    assert.strictEqual(commands[0].name, 'ManualImport');
+    assert.strictEqual(commands[0].files[0].path, j.results[0].out);
+
+    fs.unlinkSync(file);
+    fs.renameSync(j.results[0].out, file);
+    ctx.radarr.movieFile = { ...movieFile, id: 950 };
+    await sync.tick();
+    assert.strictEqual(j.state, 'done', j.message);
+    assert.ok(logs.some((l) => /značky jazyka opraveny \(eng → rus\)/.test(l.msg)), 'hotovo se zapíše do logu');
+    assert.strictEqual(fs.readFileSync(backup, 'utf8'), 'original');
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('značky jazyka – výsledek s jinou značkou, než má být, se neimportuje', async () => {
+  const { dir, file, ctx, commands, item } = setup();
+  item.langCheck = heardRu();
+  const sync = new DubSync(ctx);
+  await withAudioMocks({
+    probe: async (f) => probeOf(f), // značka se „nezapsala“
+    run: async (cmd, args) => { if (args[0] === '-J') return JSON.stringify({ tracks: [{ id: 1, type: 'audio' }, { id: 2, type: 'audio' }] }); fs.writeFileSync(args[1], 'x'); return ''; },
+  }, async () => {
+    const j = sync.startLangFix(item.key);
+    await sync.tick();
+    assert.strictEqual(j.state, 'failed', j.message);
+    assert.strictEqual(commands.length, 0);
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), 'original');
   });
   fs.rmSync(dir, { recursive: true, force: true });
 });

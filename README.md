@@ -325,6 +325,26 @@ takes you to the right place (proposal, activity row, item, backups, log). The l
 most 60 days.
 </details>
 
+<details>
+<summary><b>Seeding, private trackers and "audio only" mode</b></summary>
+
+- **Respect the indexers' seeding requirements** (`seedRespectIndexer`, off by default): a finished torrent is
+  deleted only after it reaches the seed ratio **or** seed time set for its indexer in Radarr/Sonarr (Prowlarr syncs
+  those values there). Until then it stays in qBittorrent with its files; Updaterr removes it afterwards. This covers
+  audio donors and torrents cleaned up after import. An indexer without requirements behaves as before.
+- **Never delete torrents** (`qbitKeepTorrents`, off by default): Updaterr never removes a torrent or its files,
+  not after a merge or import and not after a failed or cancelled job. Removal is up to you or your qBittorrent
+  automation. Torrents that stay get their share limits back (donors are added without limits so qBittorrent can't
+  remove them before they're processed).
+- **Only add audio, never replace the video** (`mergeOnly`, off by default): proposals only add the missing
+  language to the file you already have. No whole-file replacement, no other cut, no quality or codec upgrades –
+  leave video quality to Radarr/Sonarr. A lower-resolution release can still serve as the audio donor.
+- **Fix language tags** (button next to the listening check): when Whisper is sure a track's tag is wrong (e.g.
+  Russian tagged as English), the right language is written into the track. It runs only after you confirm it,
+  nothing is re-encoded, the original is backed up and not modified in place (a seeded hardlink stays intact), and
+  the new file is imported through Radarr/Sonarr so their media info refreshes.
+</details>
+
 ## Integrations
 
 ### Telegram (recommended: "Download" buttons right in the message)

@@ -10,6 +10,7 @@ const A = require('./audio');
 const { newId, stagingFor } = require('./store');
 const { refreshItem } = require('./library');
 const I18N = require('./i18n');
+const { Seeding } = require('./seeding');
 
 const VIDEO_EXT = /\.(mkv|mp4|m4v|avi|ts|m2ts|mov|wmv)$/i;
 const LANGS = require('./languages');
@@ -448,6 +449,17 @@ class Merger {
 
   get st() { return this.ctx.store.settings; }
   get qbit() { return this.ctx.qbit; }
+  get seeding() { return (this.ctx.seeding ||= new Seeding(this.ctx)); }
+
+  // Torrent, který úloha už nepotřebuje: smazat, nechat nebo podržet do doseedování (seeding.js).
+  // Vrací true, když v qBittorrentu zůstává – jeho soubory se pak nesmí mazat.
+  async dispose(j, x, { remove = true } = {}) {
+    const r = await this.seeding.release({
+      app: j.app, indexerId: x.indexerId ?? j.candidate?.indexerId, pack: j.app === 'sonarr' && !j.parts,
+      hash: x.hash, tag: x.tag, dir: x.dir || j.dir, root: j.dir, label: j.label, title: x.title || j.title, remove,
+    });
+    return r === 'kept' || r === 'held';
+  }
   client(app) { return app === 'radarr' ? this.ctx.radarr : this.ctx.sonarr; }
   jobs() { return Object.values(this.ctx.store.s.merges); }
   active() { return this.jobs().filter((j) => j.active); }
@@ -789,14 +801,14 @@ class Merger {
   async swapPart(j, x, reason) {
     if (!x.alts?.length) return false;
     const { store } = this.ctx;
-    try {
-      const t = await this.qbit.byTag(x.tag);
-      if (t) await this.qbit.delete(t.hash, true);
-    } catch { /* smaže se při úklidu úlohy */ }
-    if (x.dir) fs.rmSync(x.dir, { recursive: true, force: true });
+    let stays = false;
+    try { stays = await this.dispose(j, { ...x, hash: null }); } catch { /* smaže se při úklidu úlohy */ }
     const was = srcLabel(x);
     x.oldTags = [...(x.oldTags || []), x.tag];
     x.swaps = (x.swaps || 0) + 1;
+    // Starý torrent zůstává v qBittorrentu i se soubory → náhradní zdroj stahovat do vlastní složky
+    if (stays) x.dir = `${x.dir.replace(/-s\d+$/, '')}-s${x.swaps}`;
+    else if (x.dir) fs.rmSync(x.dir, { recursive: true, force: true });
     x.tag = `ujob-${j.id}-${j.parts.indexOf(x) + 1}-${x.swaps}`;
     x.history = [...(x.history || []), { title: x.title, indexer: x.indexer || null, reason }];
     for (const k of ['state', 'reason', 'hash', 'savePath', 'hashChecked', 'filesSelected', 'shareUnlimited', 'complete', 'attempted', 'released', 'lastProgressAt', 'lastLeft']) delete x[k];
@@ -920,13 +932,13 @@ class Merger {
     const { store } = this.ctx;
     x.state = 'failed';
     x.reason = reason;
+    let stays = false;
     try {
-      const t = await this.qbit.byTag(x.tag);
-      if (t) await this.qbit.delete(t.hash, true);
+      stays = await this.dispose(j, { ...x, hash: null });
     } catch (e) {
       store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
     }
-    if (x.dir) fs.rmSync(x.dir, { recursive: true, force: true });
+    if (x.dir && !stays) fs.rmSync(x.dir, { recursive: true, force: true });
     if (blame || into) store.s.ignoredGuids[x.guid] = Date.now();
     if (into) rememberBadDonor(store, this.partJob(j, x), into.reason, { into });
     else if (blame) rememberBadDonor(store, { ...this.partJob(j, x), finishedAt: Date.now() }, reason, { code });
@@ -1218,13 +1230,13 @@ class Merger {
   // Smazat z qBittorrentu torrenty sady, které už jsou zpracované (jejich zvuk je v knihovně)
   async releaseParts(j, parts) {
     for (const x of parts) {
+      let stays = false;
       try {
-        const t = await this.qbit.byTag(x.tag);
-        if (t) await this.qbit.delete(t.hash, true);
+        stays = await this.dispose(j, { ...x, hash: null });
       } catch (e) {
         this.ctx.store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
       }
-      if (x.dir) fs.rmSync(x.dir, { recursive: true, force: true });
+      if (x.dir && !stays) fs.rmSync(x.dir, { recursive: true, force: true });
     }
   }
 
@@ -1491,17 +1503,21 @@ class Merger {
     }
   }
 
+  // deleteTorrent: false = donor má v qBittorrentu zůstat (dostane zpět limity seedování). I při true může zůstat:
+  // „nikdy nemazat torrenty“ nebo nesplněné požadavky indexeru na seedování (seeding.js) – soubory se pak nemažou.
   async cleanup(j, { deleteTorrent }) {
-    if (deleteTorrent) {
-      const parts = j.parts || [{ hash: j.hash, tag: `ujob-${j.id}` }];
-      for (const x of parts) {
-        try {
-          const hash = x.hash || (await this.qbit.byTag(x.tag))?.hash;
-          if (hash) await this.qbit.delete(hash, true);
-        } catch (e) {
-          this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message }));
-        }
+    const parts = j.parts || [{ hash: j.hash, tag: `ujob-${j.id}` }];
+    let stays = false;
+    for (const x of parts) {
+      // Díl sady, který už je pryč (zpracovaný a smazaný, vynechaný), znovu neřešit
+      if (!deleteTorrent && j.parts && !x.added) continue;
+      try {
+        if (await this.dispose(j, x, { remove: deleteTorrent })) stays = true;
+      } catch (e) {
+        if (deleteTorrent) this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message }));
       }
+    }
+    if (deleteTorrent) {
       // qBittorrent tag po smazání torrentu sám nemaže – bez tohohle by se ujob-* tagy hromadily v jeho seznamu
       try {
         await this.qbit.deleteTags([...new Set([`ujob-${j.id}`, ...parts.flatMap((x) => [x.tag, ...(x.oldTags || [])])])].join(','));
@@ -1510,7 +1526,7 @@ class Merger {
       }
     }
     fs.rmSync(path.join(j.dir, 'out'), { recursive: true, force: true });
-    if (deleteTorrent) fs.rmSync(j.dir, { recursive: true, force: true });
+    if (deleteTorrent && !stays) fs.rmSync(j.dir, { recursive: true, force: true });
   }
 
   // Torrenty sady, se kterými sloučení neprošlo, zapamatovat jako nevhodné donory (každý zvlášť).

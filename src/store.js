@@ -42,10 +42,14 @@ const DEFAULT_SETTINGS = {
   qbitStallRetryMin: 120,     // zastavené po takové době znovu spustit a zkusit, jestli už jdou stáhnout
   forceImport: true,          // Radarr/Sonarr odmítne import "není upgrade" → importovat ručně
   qbitRemoveImported: true,   // po importu smazat torrent z qBittorrentu i se soubory (cleanup.js) – vypnout = seedovat
+  // Seedování (seeding.js): platí pro torrenty po importu i pro donory při slučování stop
+  qbitKeepTorrents: false,    // nikdy nemazat torrenty ani jejich soubory – ani po chybě nebo zrušení (má přednost)
+  seedRespectIndexer: false,  // dostažený torrent smazat až po splnění požadavků indexeru na seedování (Radarr/Sonarr ← Prowlarr)
   notifyProposals: true,
   notifyDownloads: true,
   // Slučování stop: stáhnout jen chybějící jazyk a přidat ho do stávajícího souboru
   mergeEnabled: true,
+  mergeOnly: false,           // jen přidávat zvuk: nikdy nenabízet výměnu celého souboru (kvalitu videa řídí Radarr/Sonarr)
   mergePrimaryDefault: true,  // přidaná stopa v primárním jazyce jako výchozí
   mergeCredit: true,          // do názvu přidané stopy připsat „(By: Updaterr)“
   mergeMaxDonorGB: 20,        // max. velikost "donoru" u filmu (u seriálů platí max. na epizodu)
@@ -143,6 +147,7 @@ const EMPTY_STATE = () => ({
   wantLangs: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": ['pri'] } – hledat jen tyto jazyky (sloty pri/sec)
   wantCodec: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": 'hevc' | 'av1' } – hledat novější formát videa
   ignoredGuids: {},
+  seedHolds: {},              // { [hash]: { label, title, ratio, minutes, dir, since } } – torrenty čekající na doseedování (seeding.js)
   badDonors: {},              // { [id]: { itemKey, title, hashes, guids, reason, jobs } } – donory, se kterými sloučení neprošlo (merge.js)
   groupSnooze: {},            // { "sonarr:<id>:multi": ISO datum } – odmítnuté balíky více sérií
   searchCounter: { day: '', count: 0 },
