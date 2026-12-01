@@ -467,7 +467,7 @@ table.lib { width: 100%; border-collapse: collapse; }
 .n-state.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* Návrhy: seznam vlevo, jedno rozhodnutí vpravo */
-.inbox { display: grid; grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); gap: 20px; align-items: start; }
+.inbox { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .inbox-list { position: sticky; top: 80px; max-height: calc(100vh - 100px); overflow-y: auto; padding: 0 !important; margin: 0 !important; }
 .inbox-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 11px 14px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .inbox-row:hover { background: var(--surface-2); }
@@ -524,9 +524,12 @@ table.lib { width: 100%; border-collapse: collapse; }
 .log-item:hover { text-decoration: underline; }
 .log-n { margin-left: auto; flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface-2); color: var(--muted); font: 500 12px var(--mono); }
 
-@media (max-width: 900px) {
+/* Karta návrhu potřebuje šířku – vedle seznamu až na širokém okně */
+@media (max-width: 1180px) {
   .inbox { grid-template-columns: minmax(0, 1fr); }
-  .inbox-list { position: static; max-height: 46vh; }
+  .inbox-list { position: static; max-height: 42vh; }
+}
+@media (max-width: 900px) {
   .attn-sync { margin-left: 0; width: 100%; }
 }
 

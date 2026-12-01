@@ -2149,7 +2149,7 @@ async function act(btn, e) {
       S.propSel = d.p;
       renderProposals();
       // Na telefonu je detail pod seznamem – posunout se k němu
-      if (matchMedia('(max-width: 900px)').matches) $('#inbox-detail')?.scrollIntoView({ block: 'start' });
+      if (matchMedia('(max-width: 1180px)').matches) $('#inbox-detail')?.scrollIntoView({ block: 'start' });
       return $(`.inbox-row[data-p="${d.p}"]`)?.focus({ preventScroll: true });
     }
     case 'needleave': {
