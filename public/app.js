@@ -136,7 +136,7 @@ const S = {
   draft: {},
   last: {},              // poslední vykreslená data (bez zbytečného překreslování)
   propFilter: lsGet('propFilter', 'all'),
-  lib: { q: '', app: lsGet('lib.app', ''), tier: '', status: '', watched: false, desync: false, unverified: false, sort: lsGet('lib.sort', { key: 'tier', dir: 1 }), limit: 200 },
+  lib: { q: '', app: lsGet('lib.app', ''), tier: '', status: '', watched: false, desync: false, unverified: false, wrong: false, sort: lsGet('lib.sort', { key: 'tier', dir: 1 }), limit: 200 },
   backups: null,
   grabbing: {},          // návrh → guid kandidáta, jehož schválení z tohohle okna ještě běží
   bkDraft: {},           // rozepsaná retence záloh (nepřepisovat při obnovení)
@@ -351,8 +351,24 @@ function proposalCard(p) {
   </article>`;
 }
 
+// Řádek v seznamu návrhů: co se u položky změní (teď → potom) a jestli se soubor mění, nebo jen doplňuje
+function proposalRow(p) {
+  const cur = p.current || {};
+  const best = p.candidates?.[0] || {};
+  const add = best.kind === 'merge';
+  const same = best.tier === cur.tier;
+  const from = same ? cur.quality : TIER[cur.tier];
+  const to = same ? best.quality : TIER[best.tier];
+  return `<button type="button" class="inbox-row" data-act="psel" data-p="${p.id}" aria-current="${p.id === S.propSel}">
+    <span class="ir-top"><b>${esc(p.label)}</b><small title="${esc(fullDate(p.updatedAt))}">${ago(p.updatedAt)}</small></span>
+    <span class="ir-sub"><span class="ir-from">${esc(from ?? '?')}</span>${icon('arrow')}<span class="ir-to">${esc(to ?? '?')}</span>
+      <span class="chip xs ${add ? 'ok' : 'warn'}">${add ? t('proposals.kind.add') : t('proposals.kind.replace')}</span></span>
+  </button>`;
+}
+
 function renderProposals() {
   const el = $('#view-proposals');
+  if (S.highlight && S.proposals.some((p) => p.id === S.highlight && p.status === 'pending')) S.propSel = S.highlight;
   const pending = S.proposals.filter((p) => p.status === 'pending');
   const settled = S.proposals.filter((p) => p.status !== 'pending');
   const kinds = {
@@ -383,7 +399,19 @@ function renderProposals() {
   } else if (!shown.length) {
     body = `<div class="card empty"><h3>${t('proposals.noneInFilter')}</h3><p>${t('proposals.tryOtherFilter')}</p></div>`;
   } else {
-    body = shown.map(proposalCard).join('');
+    // Seznam vlevo, jedno rozhodnutí vpravo. Vybraný návrh se drží podle id; když zmizí (schválen, odmítnut),
+    // vybere se ten, který přišel na jeho místo.
+    let idx = shown.findIndex((p) => p.id === S.propSel);
+    if (idx < 0) idx = Math.min(S.propIdx || 0, shown.length - 1);
+    S.propIdx = idx;
+    S.propSel = shown[idx].id;
+    body = `<div class="inbox">
+      <nav class="card inbox-list" aria-label="${t('proposals.listLabel')}">
+        ${shown.map(proposalRow).join('')}
+        <p class="inbox-keys" aria-hidden="true">${t('proposals.keys', { j: '<kbd>J</kbd>', k: '<kbd>K</kbd>' })}</p>
+      </nav>
+      <div class="inbox-detail" id="inbox-detail">${proposalCard(shown[idx])}</div>
+    </div>`;
   }
 
   // Při obnově drž na místě kartu, kterou má uživatel zrovna na očích (nové návrhy nad ní by jinak stránku posunuly).
@@ -398,8 +426,10 @@ function renderProposals() {
   el.innerHTML = `
     <div class="page-head">
       <div>
-        <h1>${t('proposals.title')}</h1>
-        <p>${ov.setupNeeded ? t('proposals.leadSetup') : t('proposals.lead', { order: `<b>${esc(TIER[3])}</b> › <b>${esc(LANG.P)}</b> › <b>${esc(LANG.S)}</b>` })}</p>
+        <h1>${pending.length ? t('proposals.headline', { n: pending.length }) : t('proposals.title')}</h1>
+        <p>${ov.setupNeeded ? t('proposals.leadSetup') : pending.length
+    ? t('proposals.headlineSub', { add: `<b>${pending.filter((p) => p.candidates?.[0]?.kind === 'merge').length}</b>`, replace: `<b>${pending.filter((p) => p.candidates?.[0]?.kind !== 'merge').length}</b>` })
+    : t('proposals.lead', { order: `<b>${esc(TIER[3])}</b> › <b>${esc(LANG.P)}</b> › <b>${esc(LANG.S)}</b>` })}</p>
       </div>
       ${pending.length ? `<div class="segmented" role="group" aria-label="${t('proposals.filterLabel')}">
         ${[['all', t('common.all'), pending.length], ['language', t('common.language'), n('language')], ['merge', t('proposals.filter.merge'), n('merge')], ['quality', t('common.quality'), n('quality')], ['codec', t('proposals.filter.codec'), n('codec')], ['repair', t('proposals.filter.repair'), n('repair')]]
@@ -445,6 +475,7 @@ function libFiltered() {
     (!L.watched || i.watch) &&
     (!L.desync || i.sync?.warn) &&
     (!L.unverified || !heard(i)) &&
+    (!L.wrong || i.langFixable) &&
     (!q || fold(i.label).includes(q)));
   const key = {
     label: (i) => i.label,
@@ -640,21 +671,27 @@ function renderLibrary(full = true) {
     $('#lib-status').addEventListener('change', (e) => { L.status = e.target.value; L.limit = 200; renderLibrary(false); });
   }
 
-  $('#lib-stats').innerHTML = [3, 2, 1, 0].map((t) => `
-    <button class="stat" data-act="ltier" data-t="${t}" aria-pressed="${L.tier === String(t)}">
-      <span class="l"><i style="background:var(--t${t})"></i>${TIER_LONG[t]}</span>
-      <span class="v">${counts[t]}<small>${Math.round((counts[t] / total) * 100)} %</small></span>
-      <span class="bar" style="width:${(counts[t] / total) * 100}%;background:var(--t${t})"></span>
-    </button>`).join('') + `
-    <button class="stat" data-act="lwatched" aria-pressed="${L.watched}">
-      <span class="l">${icon('eye')}${t('library.stat.watched')}</span><span class="v">${watched}</span>
-    </button>
-    <button class="stat ${desync ? 'warn' : ''}" data-act="ldesync" aria-pressed="${L.desync}" title="${esc(sc.checking ? t('library.measuringNow', { name: sc.checking }) : sc.enabled === false ? t('library.stat.syncOff') : t('library.stat.syncInfo', LP))}">
-      <span class="l">${icon('alert')}${t('library.stat.desync')}</span>
-      <span class="v">${desync}<small>${t('library.stat.measured', { n: measured, total: measurable })}</small></span>
-      ${measurable ? `<span class="bar" style="width:${(measured / measurable) * 100}%;background:var(--border-strong)"></span>` : ''}
-    </button>`;
-  $('#lib-dist').innerHTML = [3, 2, 1, 0].filter((t) => counts[t]).map((t) => `<div style="flex:${counts[t]};background:var(--t${t})" title="${TIER_LONG[t]}: ${counts[t]}"></div>`).join('');
+  // Jak daleko je knihovna od cíle – věta a pruh, který je zároveň filtr
+  const props = scope.filter((i) => i.status === 'proposal').length;
+  const wrong = scope.filter((i) => i.langFixable).length;
+  const unheard = S.ov?.speech ? scope.filter((i) => !heard(i)).length : 0;
+  const pct = Math.round((counts[3] / total) * 100);
+  const attn = [
+    ['lprop', L.status === 'proposal', t('status.proposal'), props, ''],
+    ['lwrong', L.wrong, t('library.chip.wrong'), wrong, 'warn'],
+    ['ldesync', L.desync, t('library.stat.desync'), desync, 'warn'],
+    ['lunverified', L.unverified, t('library.chip.unheard'), unheard, ''],
+    ['lwatched', L.watched, t('library.stat.watched'), watched, ''],
+  ];
+  $('#lib-stats').innerHTML = `
+    <div class="card goal">
+      <div class="goal-head"><h2>${t('library.headline', { ok: counts[3], total: scope.length, tier: esc(TIER_LONG[3]) })}</h2><span class="muted">${t('library.headlineSub', { pct })}</span></div>
+      <div class="goalbar" role="group" aria-label="${t('common.language')}">${[3, 2, 1, 0].filter((x) => counts[x]).map((x) => `<button type="button" data-act="ltier" data-t="${x}" aria-pressed="${L.tier === String(x)}" style="flex:${counts[x]} 1 0;background:var(--t${x})" title="${esc(TIER_LONG[x])}: ${counts[x]}" aria-label="${esc(TIER_LONG[x])}: ${counts[x]}">${counts[x]}</button>`).join('')}</div>
+      <div class="goal-legend">${[3, 2, 1, 0].map((x) => `<span><i style="background:var(--t${x})"></i>${esc(TIER_LONG[x])}</span>`).join('')}</div>
+    </div>
+    <div class="attn" role="group" aria-label="${t('library.attnLabel')}">${attn.filter((x) => x[3] || x[1]).map(([act, on, label, n, cls]) => `<button type="button" class="attn-chip ${cls}" data-act="${act}" aria-pressed="${Boolean(on)}">${esc(label)} <b>${n}</b></button>`).join('')}
+      <span class="muted small attn-sync" title="${esc(sc.checking ? t('library.measuringNow', { name: sc.checking }) : sc.enabled === false ? t('library.stat.syncOff') : t('library.stat.syncInfo', LP))}">${measurable ? t('library.stat.measured', { n: measured, total: measurable }) : ''}</span></div>`;
+  $('#lib-dist').innerHTML = '';
   $$('#lib-table th[data-sort]').forEach((th) => {
     th.innerHTML = th.textContent.replace(/[↑↓]/g, '').trim() + (L.sort.key === th.dataset.sort ? ` <span class="arrow">${L.sort.dir > 0 ? '↑' : '↓'}</span>` : '');
     th.setAttribute('aria-sort', L.sort.key === th.dataset.sort ? (L.sort.dir > 0 ? 'ascending' : 'descending') : 'none');
@@ -710,6 +747,19 @@ function badDonorsHtml(it) {
       <button class="btn ghost sm" data-act="unbaddonor" data-id="${esc(b.id)}" title="${esc(t('badDonors.unblockTitle'))}">${t('badDonors.unblock')}</button></li>`).join('')}</ul></div>`;
 }
 
+// Co s položkou udělat dál – jedna doporučená akce nahoře v detailu (nic, když je všechno v pořádku)
+function nextStep(it) {
+  const busyNow = ['fixing', 'downloading'].includes(it.status);
+  const prop = S.proposals.find((p) => p.status === 'pending' && (p.itemKeys || [p.itemKey]).includes(it.key));
+  let body = null;
+  if (busyNow) return '';
+  if (prop) body = [t('drawer.next.proposal'), `<button class="btn primary sm" data-act="gotoproposal" data-p="${prop.id}">${t('activity.need.open')}</button>`];
+  else if (it.sync?.warn) body = [esc(syncWarnText(it.sync)), `<button class="btn primary sm" data-act="syncfix" data-key="${esc(it.key)}">${icon('zap')}${t('sync.fix')}</button>`];
+  else if (it.langFixable) body = [t('drawer.next.tag'), `<button class="btn primary sm" data-act="langfix" data-key="${esc(it.key)}">${icon('zap')}${t('langfix.btn')}</button>`];
+  if (!body) return '';
+  return `<div class="d-next" role="status"><h4>${t('drawer.next.title')}</h4><p>${body[0]}</p><div>${body[1]}</div></div>`;
+}
+
 function renderDrawer() {
   const d = $('#drawer');
   const it = S.items.find((x) => x.key === S.drawer);
@@ -731,6 +781,7 @@ function renderDrawer() {
       <button class="icon-btn d-close" data-act="close" aria-label="${t('common.close')}">${icon('x')}</button>
     </div>
     <div class="d-body">
+      ${nextStep(it)}
       <div class="d-sec">
         <h4>${t('drawer.inLibrary')}</h4>
         <dl class="kv">
@@ -1023,7 +1074,7 @@ function renderActivity(full = true) {
     el.innerHTML = `
       <div class="page-head">
         <div><h1>${t('nav.activity')}</h1>
-        <p>${t('activity.lead')}</p></div>
+        <p id="act-lead">${t('activity.lead')}</p></div>
       </div>
       <div class="toolbar" style="margin-bottom:16px">
         <label class="search"><span class="sr-only">${t('common.search')}</span>${icon('search')}<input class="input" id="act-q" type="search" placeholder="${t('library.searchPlaceholder')}" value="${esc(A.q)}"></label>
@@ -1046,6 +1097,32 @@ function renderActivity(full = true) {
   const run = shown.filter((c) => c.j.active);
   const hist = shown.filter((c) => !c.j.active).sort((a, b) => jobEnd(b.j) - jobEnd(a.j));
   let html = '';
+  // Co čeká na uživatele: nedávno nevyšlo, pro položku teď nic neběží a pořád jí něco chybí
+  const left = new Set(S.needLeft || []);
+  const busyKeys = new Set(chains.filter((c) => c.j.active).map((c) => c.j.itemKey));
+  const latest = new Map(); // poslední pokus u každé položky (bez ohledu na filtr)
+  for (const c of chains.filter((x) => !x.j.active).sort((x, y) => jobEnd(y.j) - jobEnd(x.j))) if (!latest.has(c.j.itemKey)) latest.set(c.j.itemKey, c);
+  const need = (A.f === 'all' || A.f === 'bad') ? [...latest.values()].filter((c) => {
+    const it = S.items.find((i) => i.key === c.j.itemKey);
+    return jobKind(c.j) === 'bad' && c.j.state !== 'cancelled' && !left.has(c.id) && !busyKeys.has(c.j.itemKey)
+      && Date.now() - jobEnd(c.j) < 14 * 86400e3 && it && it.status !== 'ok' && it.status !== 'ignored';
+  }).slice(0, 6) : [];
+  $('#act-lead', el).textContent = t('activity.headline', { run: n.run, need: need.length, done: n.done });
+  if (need.length) {
+    html += `<div class="section-title need-title">${t('activity.need.title')} <span class="count-pill">${need.length}</span></div>
+      <div class="need-grid">${need.map((c) => {
+    const it = S.items.find((i) => i.key === c.j.itemKey);
+    const prop = S.proposals.find((p) => p.status === 'pending' && (p.itemKeys || [p.itemKey]).includes(c.j.itemKey));
+    return `<article class="card need">
+        <div class="need-head"><h3>${esc(c.j.label)}</h3><small title="${esc(fullDate(jobEnd(c.j)))}">${ago(jobEnd(c.j))}</small></div>
+        <p>${esc(c.j.message || STATE_LABEL[c.j.state] || c.j.state)}</p>
+        <div class="need-actions">
+          ${prop ? `<button class="btn primary sm" data-act="gotoproposal" data-p="${prop.id}">${t('activity.need.open')}</button>` : `<button class="btn primary sm" data-act="recheck" data-key="${esc(it.key)}">${icon('search')}${t('proposals.searchAgain')}</button>`}
+          <button class="btn ghost sm" data-act="open" data-key="${esc(it.key)}">${t('proposals.detail')}</button>
+          <button class="btn ghost sm" data-act="needleave" data-id="${esc(c.id)}">${t('activity.need.leave')}</button>
+        </div></article>`;
+  }).join('')}</div>`;
+  }
   if (run.length) html += `<div class="section-title">${t('activity.filter.run')} <span class="count-pill">${run.length}</span></div><div class="card jlist">${run.map((c) => jobRow(c)).join('')}</div>`;
   else if (!q && A.f !== 'done' && A.f !== 'bad') html += `<div class="card empty" style="padding:28px">${icon('activity', 'xl')}<h3>${t('activity.empty.title')}</h3><p>${t('activity.empty.text')}</p></div>`;
   const groups = [];
@@ -1155,15 +1232,17 @@ function renderBackups() {
   const maxGB = S.bkDraft.maxGB ?? o.maxBackupGB;
   const delVer = S.bkDraft.delVer ?? o.deleteVerified;
   const shared = o.size - o.exclusive;
-  const review = o.backups.filter((b) => b.check?.status === 'review').length;
+  const toReview = o.backups.filter((b) => b.check?.status === 'review');
+  const rest = o.backups.filter((b) => b.check?.status !== 'review');
+  const review = toReview.length;
   const next = o.backups.filter((b) => b.expiresAt && b.keep !== 'forever' && !b.active).sort((a, b) => a.expiresAt - b.expiresAt)[0];
   const over = o.maxBackupGB > 0 && o.exclusive > o.maxBackupGB * 1024 ** 3;
   const usedPct = o.maxBackupGB ? Math.min(100, (o.exclusive / (o.maxBackupGB * 1024 ** 3)) * 100) : 0;
   $('#view-backups').innerHTML = `
     <div class="page-head">
-      <div><h1>${t('nav.backups')}</h1>
+      <div><h1>${o.backups.length ? t(review ? 'backups.headlineReview' : 'backups.headline', { n: o.backups.length, review }) : t('nav.backups')}</h1>
       <p>${t('backups.lead')}</p></div>
-      <div class="toolbar"><button class="icon-btn" data-act="bkrefresh" title="${t('common.reload')}" aria-label="${t('common.reload')}">${icon('refresh')}</button></div>
+      <div class="toolbar"><button class="btn" data-act="gosettings" data-sec="backups">${icon('settings')}${t('backups.retentionLink', { days: o.keepBackupDays, limit: o.maxBackupGB ? `${o.maxBackupGB} GB` : t('backups.noLimit') })}</button><button class="icon-btn" data-act="bkrefresh" title="${t('common.reload')}" aria-label="${t('common.reload')}">${icon('refresh')}</button></div>
     </div>
     <div class="stats bk-stats">
       <div class="stat"><span class="v">${o.backups.length}</span><span class="l">${t('backups.stat.count', { count: o.backups.length })} · ${t('count.files', { count: o.backups.reduce((n, b) => n + b.files.length, 0) })}</span></div>
@@ -1171,30 +1250,10 @@ function renderBackups() {
       <div class="stat"><span class="v">${shared ? gb(shared) : '0 GB'}</span><span class="l">${t('backups.stat.shared')}</span></div>
       <div class="stat"><span class="v">${o.disk ? gb(o.disk.free) : '–'}</span><span class="l">${t('backups.stat.free')}${o.disk ? ` ${t('backups.stat.ofTotal', { total: gb(o.disk.total) })}` : ''}</span></div>
     </div>
-    <section class="card card-pad bk-ret" aria-labelledby="bk-ret-h">
-      <div class="bk-ret-head">
-        <div><h2 id="bk-ret-h">${t('backups.ret.title')}</h2>
-        <p class="note">${t('backups.ret.lead', { n: o.blockedMinDays })}${next ? ` ${t('backups.ret.next', { name: `<b>${esc(next.label)}</b>`, date: fmtDate(next.expiresAt) })}` : ''}${review ? ` <b>${t('backups.ret.review', { count: review })}</b>` : ''}</p></div>
-      </div>
-      <div class="bk-ret-form">
-        <label class="bk-field"><span>${t('backups.ret.days')}</span><span class="num-ctl"><input class="input num" id="bk-days" type="number" min="0" step="1" inputmode="numeric" value="${esc(days)}"><span class="unit">${t('unit.daysAfter')}</span></span><small class="note">${t('backups.ret.daysHelp')}</small></label>
-        <label class="bk-field"><span>${t('backups.ret.max')}</span><span class="num-ctl"><input class="input num" id="bk-max" type="number" min="0" step="1" inputmode="numeric" value="${esc(maxGB)}"><span class="unit">GB</span></span><small class="note">${t('backups.ret.maxHelp')}</small></label>
-        <label class="bk-field bk-toggle"><span>${t('backups.ret.delVer')}</span><span class="bk-switch"><span class="switch"><input type="checkbox" role="switch" id="bk-delver" ${delVer ? 'checked' : ''}><span></span></span><small class="note">${t('backups.ret.delVerHelp')}</small></span></label>
-        <button class="btn primary" data-act="bkretention" ${Number(days) === o.keepBackupDays && Number(maxGB) === o.maxBackupGB && delVer === o.deleteVerified ? 'disabled' : ''}>${t('backups.ret.save')}</button>
-      </div>
-    </section>
-    ${o.backups.length ? `<div class="section-title">${t('nav.backups')}</div>${o.backups.map(backupCard).join('')}`
+    <p class="note bk-note">${t('backups.ret.lead', { n: o.blockedMinDays })}${next ? ` ${t('backups.ret.next', { name: `<b>${esc(next.label)}</b>`, date: fmtDate(next.expiresAt) })}` : ''}</p>
+    ${o.backups.length ? `${toReview.length ? `<div class="section-title need-title">${t('backups.toReview')} <span class="count-pill">${toReview.length}</span></div>${toReview.map(backupCard).join('')}` : ''}
+      ${rest.length ? `<div class="section-title">${toReview.length ? t('backups.others') : t('nav.backups')}</div>${rest.map(backupCard).join('')}` : ''}`
       : `<div class="card empty" style="padding:40px;margin-top:14px">${icon('archive', 'xl')}<h3>${t('backups.empty.title')}</h3><p>${t('backups.empty.text')} ${t('backups.folder', { dir: `<span class="mono">${esc(o.root)}</span>` })}</p></div>`}`;
-  for (const [id, k] of [['#bk-days', 'days'], ['#bk-max', 'maxGB'], ['#bk-delver', 'delVer']]) {
-    $(id).addEventListener(k === 'delVer' ? 'change' : 'input', (e) => {
-      S.bkDraft[k] = k === 'delVer' ? e.target.checked : e.target.value;
-      const btn = $('[data-act="bkretention"]');
-      const d = S.bkDraft.days ?? o.keepBackupDays;
-      const m = S.bkDraft.maxGB ?? o.maxBackupGB;
-      const v = S.bkDraft.delVer ?? o.deleteVerified;
-      btn.disabled = Number(d) === o.keepBackupDays && Number(m) === o.maxBackupGB && v === o.deleteVerified;
-    });
-  }
 }
 
 async function loadBackups(force = false) {
@@ -1242,15 +1301,31 @@ function renderLog(full = true) {
       <div class="page-head"><div><h1>${t('nav.log')}</h1><p>${t('log.lead')}</p></div>
         <div class="toolbar">
           <label class="search"><span class="sr-only">${t('log.filter')}</span>${icon('search')}<input class="input" id="log-q" type="search" placeholder="${t('log.filterPlaceholder')}" value="${esc(S.logQ)}"></label>
-          <div class="segmented" role="group" aria-label="${t('log.levelLabel')}">${[['all', t('common.all')], ['warn', t('log.warnings')], ['error', t('log.errors')]].map(([k, l]) => `<button data-act="loglevel" data-v="${k}" aria-pressed="${S.logLevel === k}">${l}</button>`).join('')}</div>
+          <div class="segmented" role="group" aria-label="${t('log.levelLabel')}">${[['all', t('common.all')], ['warn', t('log.warnings')], ['error', t('log.errors')]].map(([k, l]) => `<button data-act="loglevel" data-v="${k}" aria-pressed="${S.logLevel === k}">${l} <span class="muted"></span></button>`).join('')}</div>
         </div></div>
       <div class="log" id="log-list"></div>`;
     $('#log-q').addEventListener('input', (e) => { S.logQ = e.target.value; renderLog(false); });
   }
   const q = S.logQ.trim().toLowerCase();
   const list = S.log.filter((l) => (S.logLevel === 'all' || (S.logLevel === 'warn' ? l.level !== 'info' : l.level === 'error')) && (!q || l.msg.toLowerCase().includes(q)));
-  $('#log-list').innerHTML = list.length
-    ? list.map((l) => `<div class="log-row"><time datetime="${esc(l.t)}">${LOG_FMT.format(new Date(l.t))}</time><span class="lvl ${l.level}">${LOG_LVL[l.level] || l.level}</span><span>${esc(l.msg)}</span></div>`).join('')
+  const cnt = { all: S.log.length, warn: S.log.filter((l) => l.level !== 'info').length, error: S.log.filter((l) => l.level === 'error').length };
+  $$('[data-act="loglevel"] .muted', el).forEach((x) => { x.textContent = cnt[x.parentElement.dataset.v] ?? ''; });
+  // Stejná zpráva několikrát po sobě = jeden řádek s počtem
+  const rows = [];
+  for (const l of list) {
+    const prev = rows.at(-1);
+    if (prev && prev.l.level === l.level && prev.l.msg === l.msg) prev.n++;
+    else rows.push({ l, n: 1 });
+  }
+  // „Název položky: zpráva“ → název vede do detailu položky
+  const byLabel = new Map((S.items || []).map((i) => [i.label, i.key]));
+  const text = (msg) => {
+    const cut = msg.indexOf(': ');
+    const key = cut > 0 ? byLabel.get(msg.slice(0, cut)) : null;
+    return key ? `<button type="button" class="log-item" data-act="open" data-key="${esc(key)}">${esc(msg.slice(0, cut))}</button>${esc(msg.slice(cut))}` : esc(msg);
+  };
+  $('#log-list').innerHTML = rows.length
+    ? rows.map(({ l, n }) => `<div class="log-row"><time datetime="${esc(l.t)}">${LOG_FMT.format(new Date(l.t))}</time><span class="lvl ${l.level}">${LOG_LVL[l.level] || l.level}</span><span>${text(l.msg)}</span>${n > 1 ? `<span class="log-n" title="${esc(t('log.folded', { n }))}">×${n}</span>` : ''}</div>`).join('')
     : `<div class="empty" style="padding:40px">${t('log.empty')}</div>`;
 }
 
@@ -1463,6 +1538,7 @@ const connStates = () => {
   return [ov.radarr, ov.sonarr, ov.qbit && ov.versions?.qbit, ov.speech, ov.gpu?.lastCheck?.ok, ov.notify?.telegram, ov.notify?.ntfy].map(Boolean);
 };
 const needOk = (f) => !f.need || !!SET_NEEDS[f.need][0]();
+S.needLeft = lsGet('needLeft', []);
 S.setQ = '';
 S.setSec = lsGet('setSec', 'lang');
 S.seeding = null; // požadavky indexerů na seedování (GET /api/seeding) – načte se při prvním otevření Nastavení
@@ -1930,6 +2006,15 @@ async function saveSettings(btn) {
 }
 document.addEventListener('keydown', (e) => {
   if (S.tab === 'settings' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveSettings(); }
+  // Návrhy: J / K = další / předchozí (ne při psaní, ne s modifikátory, ne když je otevřený detail nebo dialog)
+  const k = e.key.toLowerCase();
+  if (S.tab === 'proposals' && (k === 'j' || k === 'k') && !e.ctrlKey && !e.metaKey && !e.altKey && !S.drawer
+    && !/^(input|textarea|select)$/i.test(e.target.tagName) && !document.querySelector('dialog[open]')) {
+    const rows = $$('.inbox-row');
+    const i = rows.findIndex((r) => r.getAttribute('aria-current') === 'true');
+    const next = rows[i + (k === 'j' ? 1 : -1)];
+    if (next) { e.preventDefault(); next.click(); }
+  }
 });
 window.addEventListener('beforeunload', (e) => { if (Object.keys(S.draft).length) e.preventDefault(); });
 
@@ -2052,6 +2137,32 @@ async function act(btn, e) {
       await refreshAll();
     }, t('common.listening'));
     case 'ltier': S.lib.tier = S.lib.tier === d.t ? '' : d.t; S.lib.limit = 200; return renderLibrary(false);
+    case 'lwrong': S.lib.wrong = !S.lib.wrong; S.lib.limit = 200; return renderLibrary(false);
+    case 'lprop': {
+      S.lib.status = S.lib.status === 'proposal' ? '' : 'proposal';
+      S.lib.limit = 200;
+      const sel = $('#lib-status');
+      if (sel) sel.value = S.lib.status;
+      return renderLibrary(false);
+    }
+    case 'psel': {
+      S.propSel = d.p;
+      renderProposals();
+      // Na telefonu je detail pod seznamem – posunout se k němu
+      if (matchMedia('(max-width: 900px)').matches) $('#inbox-detail')?.scrollIntoView({ block: 'start' });
+      return $(`.inbox-row[data-p="${d.p}"]`)?.focus({ preventScroll: true });
+    }
+    case 'needleave': {
+      S.needLeft = [...new Set([...(S.needLeft || []), d.id])].slice(-200);
+      lsSet('needLeft', S.needLeft);
+      return renderActivity(false);
+    }
+    case 'gosettings': {
+      S.setSec = d.sec;
+      lsSet('setSec', d.sec);
+      return showTab('settings');
+    }
+    case 'gotoproposal': closeDrawer(); return openProposal(d.p);
     case 'lwatched': S.lib.watched = !S.lib.watched; return renderLibrary(false);
     case 'ldesync': S.lib.desync = !S.lib.desync; S.lib.limit = 200; return renderLibrary(false);
     case 'synccheck': return busy(btn, async () => {
