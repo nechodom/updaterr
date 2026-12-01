@@ -2345,16 +2345,22 @@ async function refreshTab() {
         S.items = await api('GET', 'items');
         if (changed('library', S.items)) renderLibrary(!$('#lib-table'));
         break;
-      case 'activity':
-        S.jobs = await api('GET', 'downloads');
-        if (changed('activity', S.jobs)) renderActivity(!$('#act-list'));
+      case 'activity': {
+        // „Čeká na tebe“ potřebuje i položky a návrhy – při otevření přímo na Aktivitě ještě načtené nejsou
+        const [jobs, items, props] = await Promise.all([api('GET', 'downloads'), S.items.length ? null : api('GET', 'items'), api('GET', 'proposals')]);
+        S.jobs = jobs;
+        if (items) S.items = items;
+        S.proposals = props;
+        if (changed('activity', [jobs, S.items.length, props.filter((x) => x.status === 'pending').map((x) => x.id)])) renderActivity(!$('#act-list'));
         break;
+      }
       case 'backups':
         await loadBackups();
         break;
       case 'log':
         S.log = await api('GET', 'log');
-        if (changed('log', S.log)) renderLog(!$('#log-list'));
+        if (!S.items.length) S.items = await api('GET', 'items'); // odkazy z názvů položek
+        if (changed('log', [S.log, S.items.length])) renderLog(!$('#log-list'));
         break;
       case 'settings':
         if (!S.langs) S.langs = await api('GET', 'languages');

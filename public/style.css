@@ -472,6 +472,7 @@ table.lib { width: 100%; border-collapse: collapse; }
 
 /* Knihovna: jak daleko je od cíle – pruh je zároveň filtr */
 #lib-stats { display: block; }
+#lib-dist:empty { display: none; } /* pruh rozložení je teď součást karty s cílem */
 .goal { padding: 18px 20px; margin: 0 0 12px !important; }
 .goal-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
 .goal-head h2 { margin: 0; font-size: 20px; letter-spacing: -.01em; }

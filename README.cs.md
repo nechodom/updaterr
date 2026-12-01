@@ -59,15 +59,15 @@ seriálů je stáhne sám. Příklady níže jsou s češtinou, platí pro jaký
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/merge.png" alt="Návrhy na přidání zvuku"><br><b>Přidání dabingu</b>: obraz zůstane, z jiného releasu se vezme jen zvuková stopa.</td>
-    <td width="50%"><img src="docs/screenshots/library.png" alt="Přehled knihovny"><br><b>Knihovna</b>: jaký jazyk má každý film a série doopravdy.</td>
+    <td width="50%"><img src="docs/screenshots/library.png" alt="Přehled knihovny"><br><b>Knihovna</b>: jak daleko je knihovna od cíle; pruh je zároveň filtr.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/dub-sync.png" alt="Detail synchronizace dabingu"><br><b>Kontrola synchronizace</b>: dabing posunutý o 154 ms, oprava jedním kliknutím.</td>
-    <td><img src="docs/screenshots/listening.png" alt="Jazyk ověřený poslechem"><br><b>Ověření poslechem</b>: stopa bez značky, Whisper slyší angličtinu.</td>
+    <td><img src="docs/screenshots/dub-sync.png" alt="Detail synchronizace dabingu"><br><b>Kontrola synchronizace</b>: dabing posunutý o 104 ms, oprava jedním kliknutím.</td>
+    <td><img src="docs/screenshots/listening.png" alt="Jazyk ověřený poslechem"><br><b>Ověření poslechem</b>: stopa bez značky, Whisper slyší češtinu, oprava značky je na jedno kliknutí.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/activity.png" alt="Aktivita"><br><b>Aktivita</b>: dokončené upgrady z EN na CZ + EN.</td>
-    <td><img src="docs/screenshots/settings.png" alt="Nastavení"><br><b>Nastavení</b>: jazyky, automatika a limity, všechno v rozhraní.</td>
+    <td><img src="docs/screenshots/activity.png" alt="Aktivita"><br><b>Aktivita</b>: nejdřív to, co čeká na tebe, pak co běží a co je hotovo.</td>
+    <td><img src="docs/screenshots/settings.png" alt="Nastavení"><br><b>Nastavení</b>: jedna sekce na obrazovku; tady co se stane s torrenty po importu, podle indexeru.</td>
   </tr>
 </table>
 
@@ -365,21 +365,33 @@ Uchovává se posledních 300 oznámení, nejdéle 60 dní.
 <details>
 <summary><b>Seedování, privátní trackery a režim „jen zvuk“</b></summary>
 
-- **Dodržet požadavky indexerů na seedování** (`seedRespectIndexer`, ve výchozím stavu vypnuto): dostažený torrent
-  se smaže až po dosažení poměru **nebo** doby seedování, které má jeho indexer nastavené v Radarru/Sonarru (hodnoty
-  tam synchronizuje Prowlarr). Do té doby zůstává v qBittorrentu i se soubory, pak ho Updaterr odebere. Platí pro
-  donory zvuku i pro torrenty uklízené po importu. Indexer bez požadavků se chová jako dosud.
-- **Nikdy nemazat torrenty** (`qbitKeepTorrents`, ve výchozím stavu vypnuto): Updaterr nikdy neodebere torrent ani
-  jeho soubory – po sloučení, po importu, ani po nepovedené nebo zrušené úloze. Odebrání je na tobě nebo na
-  automatice qBittorrentu. Torrenty, které zůstávají, dostanou zpět limity seedování (donory se přidávají bez
-  limitů, aby je qBittorrent neodebral dřív, než se zpracují).
-- **Jen přidávat zvuk, nikdy neměnit video** (`mergeOnly`, ve výchozím stavu vypnuto): návrhy jen doplní chybějící
-  jazyk do souboru, který už máš. Žádná výměna celého souboru, žádná jiná verze filmu, žádné hledání lepší kvality
-  nebo kodeku – kvalitu videa nech na Radarru/Sonarru. Donorem zvuku může být i release v nižším rozlišení.
-- **Opravit značky jazyka** (tlačítko u ověření poslechem): když si je Whisper jistý, že značka stopy nesedí
-  (např. ruština označená jako angličtina), zapíše se do stopy správný jazyk. Spouští se jen po potvrzení, nic se
-  nepřekódovává, originál se zazálohuje a nepřepisuje (seedovaný hardlink zůstane nedotčený) a nový soubor se
-  naimportuje přes Radarr/Sonarr, takže si znovu načtou informace o souboru.
+- **Torrenty po dokončení** (Nastavení → Stahování): jedna volba, co se stane s torrentem, který Updaterr už
+  nepotřebuje, ať je to donor zvuku nebo stažení po importu.
+  - *Hned* (výchozí): po importu nebo sloučení se smaže i se soubory.
+  - *Po doseedování*: smaže se až po dosažení poměru **nebo** doby seedování, které má jeho indexer nastavené
+    v Radarru/Sonarru (hodnoty tam synchronizuje Prowlarr). Do té doby zůstává v qBittorrentu i se soubory.
+    V nastavení je seznam indexerů s jejich požadavkem a s tím, co se s jejich torrenty stane.
+  - *Nikdy*: Updaterr nemaže nic, ani po nepovedené nebo zrušené úloze. Úklid je na tobě nebo na automatice
+    qBittorrentu.
+
+  Torrenty, které zůstávají, dostanou zpět limity seedování (donory se přidávají bez limitů, aby je qBittorrent
+  neodebral dřív, než se zpracují).
+- **Jen přidávat zvuk, nikdy neměnit video** (Nastavení → Slučování stop): návrhy jen doplní chybějící jazyk do
+  souboru, který už máš. Žádná výměna celého souboru, žádná jiná verze filmu, žádné hledání lepší kvality nebo
+  kodeku – kvalitu videa nech na Radarru/Sonarru. Donorem zvuku může být i release v nižším rozlišení.
+- **Opravit značky jazyka** (v detailu položky u ověření poslechem): když si je Whisper jistý, že značka stopy
+  nesedí (např. ruština označená jako angličtina), zapíše se do stopy správný jazyk. Spouští se jen po potvrzení,
+  nic se nepřekódovává, originál se zazálohuje a nepřepisuje (seedovaný hardlink zůstane nedotčený) a nový soubor
+  se naimportuje přes Radarr/Sonarr, takže si znovu načtou informace o souboru.
+</details>
+
+<details>
+<summary><b>Nový a původní vzhled</b></summary>
+
+Od verze 1.3.1 má web nové rozložení: nastavení rozdělené do sekcí podle záměru, knihovnu, která začíná tím, jak
+daleko je od cíle, aktivitu, která začíná tím, co čeká na tebe, a jednu doporučenou akci nahoře v detailu položky.
+Tlačítko s ikonou vrstev v záhlaví přepne na **původní vzhled** (web tak, jak byl ve verzi 1.3.0) a zpět. Volba se
+pamatuje pro prohlížeč; data, nastavení i API jsou v obou stejné.
 </details>
 
 ## Napojení

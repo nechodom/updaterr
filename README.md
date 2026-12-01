@@ -62,15 +62,15 @@ titles you watch.
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/merge.png" alt="Add audio proposals"><br><b>Add a dub</b>: keep your video, take only the audio track from another release.</td>
-    <td width="50%"><img src="docs/screenshots/library.png" alt="Library overview"><br><b>Library</b>: what language every movie and season really has.</td>
+    <td width="50%"><img src="docs/screenshots/library.png" alt="Library overview"><br><b>Library</b>: how far the library is from the goal; the bar is the filter.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/dub-sync.png" alt="Dub sync detail"><br><b>Dub sync check</b>: an offset of 154 ms found, fixed with one click.</td>
-    <td><img src="docs/screenshots/listening.png" alt="Language verified by listening"><br><b>Listening check</b>: an untagged track identified as English by Whisper.</td>
+    <td><img src="docs/screenshots/dub-sync.png" alt="Dub sync detail"><br><b>Dub sync check</b>: an offset of 104 ms found, with the fix offered at the top of the item.</td>
+    <td><img src="docs/screenshots/listening.png" alt="Language verified by listening"><br><b>Listening check</b>: an untagged track identified as Czech by Whisper, with the tag fix one click away.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/activity.png" alt="Activity"><br><b>Activity</b>: finished upgrades, from EN to CZ + EN.</td>
-    <td><img src="docs/screenshots/settings.png" alt="Settings"><br><b>Settings</b>: languages, automation and limits, all in the UI.</td>
+    <td><img src="docs/screenshots/activity.png" alt="Activity"><br><b>Activity</b>: what needs you comes first, then what is running and what finished.</td>
+    <td><img src="docs/screenshots/settings.png" alt="Settings"><br><b>Settings</b>: one section per screen; here what happens to torrents after an import, per indexer.</td>
   </tr>
 </table>
 
@@ -328,21 +328,33 @@ most 60 days.
 <details>
 <summary><b>Seeding, private trackers and "audio only" mode</b></summary>
 
-- **Respect the indexers' seeding requirements** (`seedRespectIndexer`, off by default): a finished torrent is
-  deleted only after it reaches the seed ratio **or** seed time set for its indexer in Radarr/Sonarr (Prowlarr syncs
-  those values there). Until then it stays in qBittorrent with its files; Updaterr removes it afterwards. This covers
-  audio donors and torrents cleaned up after import. An indexer without requirements behaves as before.
-- **Never delete torrents** (`qbitKeepTorrents`, off by default): Updaterr never removes a torrent or its files,
-  not after a merge or import and not after a failed or cancelled job. Removal is up to you or your qBittorrent
-  automation. Torrents that stay get their share limits back (donors are added without limits so qBittorrent can't
-  remove them before they're processed).
-- **Only add audio, never replace the video** (`mergeOnly`, off by default): proposals only add the missing
-  language to the file you already have. No whole-file replacement, no other cut, no quality or codec upgrades –
-  leave video quality to Radarr/Sonarr. A lower-resolution release can still serve as the audio donor.
-- **Fix language tags** (button next to the listening check): when Whisper is sure a track's tag is wrong (e.g.
-  Russian tagged as English), the right language is written into the track. It runs only after you confirm it,
+- **Finished torrents** (Settings → Downloading): one choice for what happens to a torrent Updaterr no longer needs,
+  whether it is an audio donor or a download that was imported.
+  - *Right away* (default): deleted with its files after the import or merge.
+  - *After seeding*: deleted only after it reaches the seed ratio **or** seed time set for its indexer in
+    Radarr/Sonarr (Prowlarr syncs those values there). Until then it stays in qBittorrent with its files. The
+    settings page lists every indexer with its requirement and what will happen to its torrents.
+  - *Never*: Updaterr removes nothing, not even after a failed or cancelled job. Cleanup is up to you or your
+    qBittorrent automation.
+
+  Torrents that stay get their share limits back (donors are added without limits so qBittorrent can't remove them
+  before they're processed).
+- **Only add audio, never replace the video** (Settings → Track merging): proposals only add the missing language to
+  the file you already have. No whole-file replacement, no other cut, no quality or codec upgrades – leave video
+  quality to Radarr/Sonarr. A lower-resolution release can still serve as the audio donor.
+- **Fix language tags** (in the item detail, next to the listening check): when Whisper is sure a track's tag is wrong
+  (e.g. Russian tagged as English), the right language is written into the track. It runs only after you confirm it,
   nothing is re-encoded, the original is backed up and not modified in place (a seeded hardlink stays intact), and
   the new file is imported through Radarr/Sonarr so their media info refreshes.
+</details>
+
+<details>
+<summary><b>New and classic design</b></summary>
+
+Since 1.3.1 the web UI has a new layout: settings split into sections grouped by intent, a library that opens with
+how far it is from the goal, an activity page that starts with what needs you, and one recommended action at the top
+of every item. The button with the layers icon in the header switches to the **classic design** (the UI as it was in
+1.3.0) and back. The choice is remembered per browser; data, settings and the API are the same in both.
 </details>
 
 ## Integrations
