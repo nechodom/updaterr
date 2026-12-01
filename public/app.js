@@ -351,19 +351,30 @@ function proposalCard(p) {
   </article>`;
 }
 
-// Řádek v seznamu návrhů: co se u položky změní (teď → potom) a jestli se soubor mění, nebo jen doplňuje
+// Sbalený návrh = jeden řádek: co se změní (teď → potom), nejlepší release a rovnou tlačítko.
+// Většina návrhů se tak vyřídí jedním kliknutím; šipka rozbalí všechny možnosti na místě.
 function proposalRow(p) {
+  const it = p.item || {};
   const cur = p.current || {};
-  const best = p.candidates?.[0] || {};
-  const add = best.kind === 'merge';
-  const same = best.tier === cur.tier;
+  const c = p.candidates?.[0] || {};
+  const add = c.kind === 'merge';
+  const same = c.tier === cur.tier;
   const from = same ? cur.quality : TIER[cur.tier];
-  const to = same ? best.quality : TIER[best.tier];
-  return `<button type="button" class="inbox-row" data-act="psel" data-p="${p.id}" aria-current="${p.id === S.propSel}">
-    <span class="ir-top"><b>${esc(p.label)}</b><small title="${esc(fullDate(p.updatedAt))}">${ago(p.updatedAt)}</small></span>
-    <span class="ir-sub"><span class="ir-from">${esc(from ?? '?')}</span>${icon('arrow')}<span class="ir-to">${esc(to ?? '?')}</span>
-      <span class="chip xs ${add ? 'ok' : 'warn'}">${add ? t('proposals.kind.add') : t('proposals.kind.replace')}</span></span>
-  </button>`;
+  const to = same ? c.quality : TIER[c.tier];
+  const approving = approvingGuid(p);
+  const off = approving ? ' disabled' : '';
+  const more = (p.candidates?.length || 1) - 1;
+  return `<article class="prow" id="pr-${p.id}" data-p="${p.id}">
+    ${it.poster ? `<img class="thumb" loading="lazy" src="${esc(it.poster)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>'}
+    <div class="prow-main">
+      <div class="prow-top"><h2>${esc(p.label)}</h2><small title="${esc(fullDate(p.updatedAt))}">${ago(p.updatedAt)}</small></div>
+      <div class="prow-sub"><span class="chip xs">${esc(from ?? '?')}</span>${icon('arrow')}<span class="chip xs ok">${esc(to ?? '?')}</span>
+        <span class="chip xs ${add ? 'accent' : 'warn'}">${add ? t('proposals.kind.add') : t('proposals.kind.replace')}</span></div>
+    </div>
+    <div class="prow-best"><span class="mono">${esc(c.indexer || '')}</span> · ${gb(c.size)} · <span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span> ${t('option.seeds')}${more > 0 ? ` · ${t('proposals.moreOptions', { n: more })}` : ''}</div>
+    <button class="btn ${add ? 'success' : 'primary'}" data-act="grab" data-p="${p.id}" data-c="${esc(c.cid)}"${off}>${approving === c.guid ? `${icon('refresh', 'spin')}<span>${t('common.verifying')}</span>` : `${icon(add ? 'merge' : 'download')}<span>${add ? t('option.addAudio') : t('common.download')}</span>`}</button>
+    <button class="icon-btn prow-toggle" data-act="psel" data-p="${p.id}" aria-expanded="false" title="${esc(t('proposals.expand'))}" aria-label="${esc(t('proposals.expandLabel', { title: p.label }))}">${icon('chevron')}</button>
+  </article>`;
 }
 
 function renderProposals() {
@@ -399,19 +410,18 @@ function renderProposals() {
   } else if (!shown.length) {
     body = `<div class="card empty"><h3>${t('proposals.noneInFilter')}</h3><p>${t('proposals.tryOtherFilter')}</p></div>`;
   } else {
-    // Seznam vlevo, jedno rozhodnutí vpravo. Vybraný návrh se drží podle id; když zmizí (schválen, odmítnut),
-    // vybere se ten, který přišel na jeho místo.
-    let idx = shown.findIndex((p) => p.id === S.propSel);
-    if (idx < 0) idx = Math.min(S.propIdx || 0, shown.length - 1);
-    S.propIdx = idx;
-    S.propSel = shown[idx].id;
-    body = `<div class="inbox">
-      <nav class="card inbox-list" aria-label="${t('proposals.listLabel')}">
-        ${shown.map(proposalRow).join('')}
-        <p class="inbox-keys" aria-hidden="true">${t('proposals.keys', { j: '<kbd>J</kbd>', k: '<kbd>K</kbd>' })}</p>
-      </nav>
-      <div class="inbox-detail" id="inbox-detail">${proposalCard(shown[idx])}</div>
-    </div>`;
+    // Jeden sloupec: řádky s rychlou akcí, jeden návrh rozbalený na místě. Poprvé je rozbalený první;
+    // když rozbalený zmizí (schválen, odmítnut), rozbalí se ten, který přišel na jeho místo. null = vše sbaleno.
+    if (S.propSel !== null) {
+      let idx = shown.findIndex((p) => p.id === S.propSel);
+      if (idx < 0) idx = Math.min(S.propIdx || 0, shown.length - 1);
+      S.propIdx = idx;
+      S.propSel = shown[idx].id;
+    }
+    body = `<div class="plist">${shown.map((p) => (p.id === S.propSel
+      ? `<div class="prow-open" data-p="${p.id}"><button class="btn ghost sm prow-close" data-act="psel" data-p="${p.id}" aria-expanded="true">${icon('chevron')}${t('proposals.collapse')}</button>${proposalCard(p)}</div>`
+      : proposalRow(p))).join('')}
+      <p class="plist-keys" aria-hidden="true">${t('proposals.keys', { j: '<kbd>J</kbd>', k: '<kbd>K</kbd>' })}</p></div>`;
   }
 
   // Při obnově drž na místě kartu, kterou má uživatel zrovna na očích (nové návrhy nad ní by jinak stránku posunuly).
@@ -2010,10 +2020,10 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (S.tab === 'proposals' && (k === 'j' || k === 'k') && !e.ctrlKey && !e.metaKey && !e.altKey && !S.drawer
     && !/^(input|textarea|select)$/i.test(e.target.tagName) && !document.querySelector('dialog[open]')) {
-    const rows = $$('.inbox-row');
-    const i = rows.findIndex((r) => r.getAttribute('aria-current') === 'true');
-    const next = rows[i + (k === 'j' ? 1 : -1)];
-    if (next) { e.preventDefault(); next.click(); }
+    const rows = $$('.plist > [data-p]');
+    const i = rows.findIndex((r) => r.classList.contains('prow-open'));
+    const next = rows[i < 0 ? (k === 'j' ? 0 : -1) : i + (k === 'j' ? 1 : -1)];
+    if (next) { e.preventDefault(); $('[data-act="psel"]', next).click(); }
   }
 });
 window.addEventListener('beforeunload', (e) => { if (Object.keys(S.draft).length) e.preventDefault(); });
@@ -2146,11 +2156,12 @@ async function act(btn, e) {
       return renderLibrary(false);
     }
     case 'psel': {
-      S.propSel = d.p;
+      // Rozbalit návrh na místě; kliknutí na rozbalený ho sbalí
+      S.propSel = S.propSel === d.p ? null : d.p;
       renderProposals();
-      // Na telefonu je detail pod seznamem – posunout se k němu
-      if (matchMedia('(max-width: 1180px)').matches) $('#inbox-detail')?.scrollIntoView({ block: 'start' });
-      return $(`.inbox-row[data-p="${d.p}"]`)?.focus({ preventScroll: true });
+      const el = $(`.plist [data-p="${d.p}"]`);
+      el?.scrollIntoView({ block: 'nearest' });
+      return $('[data-act="psel"]', el)?.focus({ preventScroll: true });
     }
     case 'needleave': {
       S.needLeft = [...new Set([...(S.needLeft || []), d.id])].slice(-200);
