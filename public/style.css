@@ -466,7 +466,39 @@ table.lib { width: 100%; border-collapse: collapse; }
 .n-state { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); }
 .n-state.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
+/* Menu po skupinách (Co hledat / Stahování / Úpravy souborů / Systém) */
+.set-navgroup { display: flex; flex-direction: column; gap: 2px; }
+.set-navgroup + .set-navgroup { margin-top: 12px; }
+.set-navgroup > h3 { margin: 0; padding: 0 10px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.set-navgroup:not(:has(button:not([hidden]))) { display: none; }
+.n-state:not(.dot):not(.off) { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+
 /* Sekce */
+.set-crumb { display: block; font-size: 12px; color: var(--muted); margin-bottom: 1px; }
+.set-head h2:focus { outline: none; }
+.set-main.searching .set-crumb { display: none; }
+/* Chybějící služba: jedna lišta na sekci místo hlášky u každého pole */
+.set-needs { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 22px 16px; padding: 10px 12px; border-radius: 11px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); font-size: 13px; }
+.set-needs > .ic { width: 15px; height: 15px; color: var(--warn); flex: none; }
+.set-needs > span { flex: 1 1 240px; min-width: 0; }
+/* Složená volba (jedna volba nastavuje několik klíčů) */
+.mode-ctl { flex: 1; min-width: 0; }
+.mode-custom { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0 0; font-size: 13px; color: var(--warn); }
+.mode-custom[hidden] { display: none; }
+.mode-custom .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+/* Žebříček jazyků a tabulka indexerů v živých panelech */
+.ladder { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ladder li { display: grid; grid-template-columns: 18px 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.ladder li > .num:first-child { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.ladder li > i { width: 10px; height: 10px; border-radius: 3px; }
+.ix-wrap { overflow-x: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.ix-table { width: 100%; min-width: 440px; border-collapse: collapse; font-size: 13px; }
+.ix-table th, .ix-table td { padding: 8px 12px; text-align: left; }
+.ix-table thead th { color: var(--muted); font-weight: 500; }
+.ix-table tbody tr { border-top: 1px solid var(--border); }
+.ix-table tbody th { font-weight: 500; }
+.ix-table td.num { font-family: var(--mono); }
+.ix-table td.held { color: var(--warn); font-weight: 600; }
 .set-sec { margin: 0 !important; scroll-margin-top: 80px; overflow: hidden; }
 .set-head { display: flex; gap: 14px; align-items: flex-start; padding: 18px 22px 16px; }
 .set-ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
@@ -716,6 +748,10 @@ table.lib { width: 100%; border-collapse: collapse; }
   .set-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .set-nav { position: static; gap: 10px; }
   .set-nav nav { flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 2px 12px 4px; gap: 6px; }
+  .set-navgroup { display: contents; }
+  .set-navgroup > h3 { display: none; }
+  .n-state:not(.dot):not(.off) { display: none; }
+  .set-needs { margin: 0 16px 14px; }
   .set-nav nav::-webkit-scrollbar { display: none; }
   .set-nav nav button { flex: none; white-space: nowrap; border: 1px solid var(--border); background: var(--surface); padding: 6px 11px; }
   .set-nav nav button[aria-current="true"] { box-shadow: none; border-color: var(--accent); }

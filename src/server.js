@@ -17,7 +17,7 @@ const gpu = require('./gpu');
 const { QbitClient } = require('./qbit');
 const { StallGuard } = require('./stalled');
 const { TorrentCleanup } = require('./cleanup');
-const { Seeding } = require('./seeding');
+const { Seeding, criteriaOf } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
 const { attachJobs } = require('./jobs');
@@ -208,6 +208,18 @@ route('GET', '/api/downloads', () => allJobs().sort((a, b) => (b.active - a.acti
 route('GET', '/api/log', () => store.s.log.slice(-400).reverse());
 route('GET', '/api/settings', () => ({ settings: store.settings, defaults: DEFAULT_SETTINGS }));
 // Jazyky, které jde vybrat (názvy si UI přeloží samo přes Intl.DisplayNames), a jazyky textů UI
+// Požadavky indexerů na seedování (Radarr/Sonarr ← Prowlarr) pro Nastavení → Torrenty po dokončení
+route('GET', '/api/seeding', async () => {
+  const indexers = [];
+  for (const app of ['radarr', 'sonarr']) {
+    for (const i of (await ctx.seeding.indexers(app)) || []) {
+      const c = criteriaOf(i, { pack: app === 'sonarr' });
+      indexers.push({ app, name: String(i.name || '').replace(/\s*\(Prowlarr\)\s*$/i, ''), ratio: c?.ratio ?? null, minutes: c?.minutes ?? null });
+    }
+  }
+  return { indexers, holds: Object.keys(store.s.seedHolds || {}).length };
+});
+
 route('GET', '/api/languages', () => ({
   languages: LANGS.LANGUAGES.map((l) => ({ code: l.code, label: l.label, name: l.name, flag: LANGS.flagOf(l.code), indexers: l.indexers })),
   locales: I18N.LOCALES,

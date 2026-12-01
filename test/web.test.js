@@ -69,3 +69,41 @@ test('web: záložky mají jméno i bez textu, přepínače se na mobilu zalamuj
   assert.ok(!/navigator\.clipboard/.test(app), 'kopírování jen přes copyText');
   assert.match(app, /fold\(i\.label\)\.includes\(q\)/);
 });
+
+test('Nastavení: každé nastavení je ve webu právě jednou a má svou skupinu v menu', () => {
+  const { DEFAULT_SETTINGS } = require('../src/store');
+  const app = pub('app.js');
+  const ui = app.slice(app.indexOf('const TORRENT_KEYS'), app.indexOf('const SET_FIELDS'));
+  // Jen z .env / docker-compose, ve webu se nenastavují
+  const envOnly = ['stagingDir', 'stagingDirRadarr', 'stagingDirSonarr', 'qbitCategory'];
+  for (const k of Object.keys(DEFAULT_SETTINGS)) {
+    const n = (ui.match(new RegExp(`'${k}'`, 'g')) || []).length;
+    if (envOnly.includes(k)) assert.strictEqual(n, 0, `${k} se ve webu nenastavuje`);
+    else assert.ok(n >= 1, `${k} ve webu chybí`);
+    assert.ok((ui.match(new RegExp(`\\bk2?: '${k}'`, 'g')) || []).length <= 1, `${k} je ve webu dvakrát`);
+  }
+  const groups = [...ui.matchAll(/\['(\w+)', t\('settings\.group\.\w+'\)\]/g)].map((m) => m[1]);
+  assert.deepStrictEqual(groups, ['look', 'dl', 'files', 'sys']);
+  const secs = [...ui.matchAll(/\{ id: '(\w+)', grp: '(\w+)'/g)];
+  assert.strictEqual(secs.length, 13);
+  for (const [, id, grp] of secs) assert.ok(groups.includes(grp), `${id} má neznámou skupinu ${grp}`);
+  // Jedna sekce na obrazovku: bez hledání je vidět jen vybraná
+  assert.match(app, /sec\.hidden = q \? !secHit : sec\.dataset\.sec !== S\.setSec/);
+});
+
+test('Nastavení: volba „kdy torrent smazat“ pozná současné hodnoty a starší kombinaci nechá být', () => {
+  const app = pub('app.js');
+  const src = app.slice(app.indexOf('const TORRENT_KEYS'), app.indexOf('const SETTINGS_UI'));
+  const t = (k) => k;
+  // eslint-disable-next-line no-new-func
+  const { TORRENT_MODE, TORRENT_KEYS } = new Function('t', `${src}; return { TORRENT_MODE, TORRENT_KEYS };`)(t);
+  const which = (v) => TORRENT_MODE.find((o) => o[4](v))?.[0] ?? null;
+  const base = { mergeDeleteDonor: true, qbitRemoveImported: true, seedRespectIndexer: false, qbitKeepTorrents: false };
+  assert.deepStrictEqual(TORRENT_KEYS.sort(), Object.keys(base).sort());
+  assert.strictEqual(which(base), 'now', 'výchozí nastavení = smazat hned');
+  assert.strictEqual(which({ ...base, seedRespectIndexer: true }), 'seed');
+  assert.strictEqual(which({ ...base, qbitKeepTorrents: true, mergeDeleteDonor: false }), 'never', '„nikdy“ má přednost před čímkoli');
+  assert.strictEqual(which({ ...base, mergeDeleteDonor: false }), null, 'donory nemazat, importované ano = vlastní kombinace');
+  // Každá volba po výběru odpovídá sama sobě
+  for (const [id, , , set] of TORRENT_MODE) assert.strictEqual(which({ ...base, ...set }), id);
+});

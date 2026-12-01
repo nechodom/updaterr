@@ -1261,19 +1261,64 @@ function renderLog(full = true) {
 // kind ('choice' = karty s popisem, 'res' = rozsah rozlišení, 'list' = seznam oddělený čárkou),
 // dep (platí jen se zapnutým jiným polem), need (vyžaduje službu z .env), warn (riskantní volba), restart
 const RES = [[480, '480p'], [576, '576p'], [720, '720p · HD'], [1080, '1080p · Full HD'], [2160, '2160p · 4K']];
+const TORRENT_KEYS = ['mergeDeleteDonor', 'qbitRemoveImported', 'seedRespectIndexer', 'qbitKeepTorrents'];
+const modeVals = (keys, get) => Object.fromEntries(keys.map((k) => [k, get(k)]));
+// Skupiny v menu nastavení – sekce jsou seřazené podle záměru, ne podle toho, jak vznikaly
+const SET_GROUPS = [['look', t('settings.group.look')], ['dl', t('settings.group.dl')], ['files', t('settings.group.files')], ['sys', t('settings.group.sys')]];
+// Co s torrentem, který už není potřeba: jedna volba místo čtyř přepínačů, které šly nastavit proti sobě.
+// Volba nastaví klíče z `set`; `is` pozná, které volbě současné hodnoty odpovídají (žádné = starší vlastní kombinace).
+const TORRENT_MODE = [
+  ['now', t('settings.field.torrentMode.opt.now'), t('settings.field.torrentMode.opt.now.help'),
+    { mergeDeleteDonor: true, qbitRemoveImported: true, seedRespectIndexer: false, qbitKeepTorrents: false },
+    (v) => !v.qbitKeepTorrents && !v.seedRespectIndexer && v.mergeDeleteDonor && v.qbitRemoveImported],
+  ['seed', t('settings.field.torrentMode.opt.seed'), t('settings.field.torrentMode.opt.seed.help'),
+    { mergeDeleteDonor: true, qbitRemoveImported: true, seedRespectIndexer: true, qbitKeepTorrents: false },
+    (v) => !v.qbitKeepTorrents && v.seedRespectIndexer && v.mergeDeleteDonor && v.qbitRemoveImported],
+  ['never', t('settings.field.torrentMode.opt.never'), t('settings.field.torrentMode.opt.never.help'),
+    { qbitKeepTorrents: true, seedRespectIndexer: false },
+    (v) => Boolean(v.qbitKeepTorrents)],
+];
 const SETTINGS_UI = [
-  { id: 'conn', icon: 'plug', title: t('settings.conn.title'), lead: t('settings.conn.lead') },
-  { id: 'lang', icon: 'mic', title: t('settings.lang.title'), lead: t('settings.lang.lead'),
+  { id: 'lang', grp: 'look', icon: 'mic', title: t('settings.lang.title'), lead: t('settings.lang.lead'),
+    meta: () => [setVal('language'), setVal('secondLanguage')].filter(Boolean).map((x) => String(x).toUpperCase()).join(' + '),
     groups: [
-      { title: t('settings.lang.group.dub'), fields: [
+      { title: t('settings.lang.group.dub'), live: 'ladder', fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+      ] },
+      { title: t('settings.lang.group.local'), fields: [
+        { k: 'localIndexers', label: t('settings.field.localIndexers.label'), help: t('settings.field.localIndexers.help', LP), kind: 'list' },
       ] },
       { title: t('settings.lang.group.ui'), fields: [
         { k: 'uiLanguage', label: t('settings.field.uiLanguage.label'), help: t('settings.field.uiLanguage.help'), kind: 'locale' },
       ] },
     ] },
-  { id: 'scan', icon: 'search', title: t('settings.scan.title'), lead: t('settings.scan.lead'),
+  { id: 'criteria', grp: 'look', icon: 'up', title: t('settings.criteria.title'), lead: t('settings.criteria.lead', LP),
+    groups: [
+      { title: t('settings.criteria.group.trade'), fields: [
+        { k: 'allowLowerQualityForLanguage', label: t('settings.field.allowLowerQualityForLanguage.label'), help: t('settings.field.allowLowerQualityForLanguage.help', LP), warn: true },
+        { k: 'qualityUpgrades', label: t('settings.field.qualityUpgrades.label'), help: t('settings.field.qualityUpgrades.help') },
+      ] },
+      { title: t('common.quality'), fields: [
+        { k: 'minResolution', k2: 'maxResolution', label: t('settings.field.minResolution.label'), help: t('settings.field.minResolution.help'), kind: 'res' },
+      ] },
+      { title: t('settings.criteria.group.skip'), fields: [
+        { k: 'minSeeders', label: t('settings.field.minSeeders.label'), help: t('settings.field.minSeeders.help'), min: 0 },
+        { k: 'maxMovieSizeGB', label: t('settings.field.maxMovieSizeGB.label'), unit: 'GB', min: 1 },
+        { k: 'maxEpisodeSizeGB', label: t('settings.field.maxEpisodeSizeGB.label'), unit: 'GB', min: 0.5, step: 0.5 },
+        { k: 'candidatesPerProposal', label: t('settings.field.candidatesPerProposal.label'), min: 1, max: 20 },
+      ] },
+    ] },
+  { id: 'series', grp: 'look', icon: 'tv', title: t('settings.series.title'), lead: t('settings.series.lead'),
+    groups: [
+      { fields: [
+        { k: 'multiSeasonPacks', label: t('settings.field.multiSeasonPacks.label'), help: t('settings.field.multiSeasonPacks.help', LP) },
+        { k: 'episodeSets', label: t('settings.field.episodeSets.label'), help: t('settings.field.episodeSets.help') },
+        { k: 'maxEpisodeSetParts', label: t('settings.field.maxEpisodeSetParts.label'), min: 2, dep: 'episodeSets' },
+      ] },
+    ] },
+  { id: 'scan', grp: 'look', icon: 'search', title: t('settings.scan.title'), lead: t('settings.scan.lead'),
+    meta: () => `${setVal('searchIntervalSec')} s`,
     master: { k: 'scannerEnabled', label: t('settings.field.scannerEnabled.label'), help: t('settings.field.scannerEnabled.help') },
     groups: [
       { title: t('settings.scan.group.what'), fields: [
@@ -1297,32 +1342,7 @@ const SETTINGS_UI = [
         ] },
       ] },
     ] },
-  { id: 'criteria', icon: 'up', title: t('settings.criteria.title'), lead: t('settings.criteria.lead', LP),
-    groups: [
-      { title: t('common.language'), fields: [
-        { k: 'verifySpeech', label: t('settings.field.verifySpeech.label'), help: t('settings.field.verifySpeech.help'), need: 'speech' },
-        { k: 'localIndexers', label: t('settings.field.localIndexers.label'), help: t('settings.field.localIndexers.help', LP), kind: 'list' },
-      ] },
-      { title: t('common.quality'), fields: [
-        { k: 'qualityUpgrades', label: t('settings.field.qualityUpgrades.label'), help: t('settings.field.qualityUpgrades.help') },
-        { k: 'allowLowerQualityForLanguage', label: t('settings.field.allowLowerQualityForLanguage.label'), help: t('settings.field.allowLowerQualityForLanguage.help', LP), warn: true },
-        { k: 'minResolution', k2: 'maxResolution', label: t('settings.field.minResolution.label'), help: t('settings.field.minResolution.help'), kind: 'res' },
-        { k: 'maxMovieSizeGB', label: t('settings.field.maxMovieSizeGB.label'), unit: 'GB', min: 1 },
-        { k: 'maxEpisodeSizeGB', label: t('settings.field.maxEpisodeSizeGB.label'), unit: 'GB', min: 0.5, step: 0.5 },
-      ] },
-      { title: t('nav.proposals'), fields: [
-        { k: 'candidatesPerProposal', label: t('settings.field.candidatesPerProposal.label'), min: 1, max: 20 },
-      ] },
-    ] },
-  { id: 'series', icon: 'tv', title: t('settings.series.title'), lead: t('settings.series.lead'),
-    groups: [
-      { fields: [
-        { k: 'multiSeasonPacks', label: t('settings.field.multiSeasonPacks.label'), help: t('settings.field.multiSeasonPacks.help', LP) },
-        { k: 'episodeSets', label: t('settings.field.episodeSets.label'), help: t('settings.field.episodeSets.help') },
-        { k: 'maxEpisodeSetParts', label: t('settings.field.maxEpisodeSetParts.label'), min: 2, dep: 'episodeSets' },
-      ] },
-    ] },
-  { id: 'download', icon: 'download', title: t('settings.download.title'), lead: t('settings.download.lead'),
+  { id: 'download', grp: 'dl', icon: 'download', title: t('settings.download.title'), lead: t('settings.download.lead'),
     groups: [
       { title: t('settings.download.group.approval'), fields: [
         { k: 'autoGrab', label: t('settings.field.autoGrab.label'), help: t('settings.field.autoGrab.help'), kind: 'choice', options: [
@@ -1333,26 +1353,27 @@ const SETTINGS_UI = [
         { k: 'autoMinSeeders', label: t('settings.field.autoMinSeeders.label'), help: t('settings.field.autoMinSeeders.help'), min: 1 },
       ] },
       { title: t('settings.download.group.health'), fields: [
-        { k: 'minSeeders', label: t('settings.field.minSeeders.label'), help: t('settings.field.minSeeders.help'), min: 0 },
         { k: 'stallHours', label: t('settings.field.stallHours.label'), help: t('settings.field.stallHours.help'), unit: 'h', min: 1 },
         { k: 'retryOnStall', label: t('settings.field.retryOnStall.label'), help: t('settings.field.retryOnStall.help') },
         { k: 'maxRetries', label: t('settings.field.maxRetries.label'), min: 1, max: 10, dep: 'retryOnStall' },
+      ] },
+      { title: t('settings.download.group.import'), fields: [
+        { k: 'forceImport', label: t('settings.field.forceImport.label'), help: t('settings.field.forceImport.help'), warn: true },
+      ] },
+    ] },
+  { id: 'torrents', grp: 'dl', icon: 'layers', title: t('settings.torrents.title'), lead: t('settings.torrents.lead'),
+    meta: () => TORRENT_MODE.find((o) => o[4](modeVals(TORRENT_KEYS, setVal)))?.[1] || '',
+    groups: [
+      { title: t('settings.torrents.group.mode'), live: 'indexers', fields: [
+        { k: 'mergeDeleteDonor', keys: TORRENT_KEYS, kind: 'mode', need: 'qbit', label: t('settings.field.torrentMode.label'), help: t('settings.field.torrentMode.help'), options: TORRENT_MODE },
       ] },
       { title: t('settings.download.group.qbit'), live: 'stalls', fields: [
         { k: 'qbitStopStalled', label: t('settings.field.qbitStopStalled.label'), help: t('settings.field.qbitStopStalled.help'), need: 'qbit' },
         { k: 'qbitStallMin', label: t('settings.field.qbitStallMin.label'), help: t('settings.field.qbitStallMin.help'), unit: 'min', min: 5, step: 5, dep: 'qbitStopStalled' },
         { k: 'qbitStallRetryMin', label: t('settings.field.qbitStallRetryMin.label'), help: t('settings.field.qbitStallRetryMin.help'), unit: 'min', min: 15, step: 15, dep: 'qbitStopStalled' },
       ] },
-      { title: t('settings.download.group.import'), fields: [
-        { k: 'forceImport', label: t('settings.field.forceImport.label'), help: t('settings.field.forceImport.help'), warn: true },
-        { k: 'qbitRemoveImported', label: t('settings.field.qbitRemoveImported.label'), help: t('settings.field.qbitRemoveImported.help'), need: 'qbit' },
-      ] },
-      { title: t('settings.download.group.seeding'), fields: [
-        { k: 'seedRespectIndexer', label: t('settings.field.seedRespectIndexer.label'), help: t('settings.field.seedRespectIndexer.help'), need: 'qbit' },
-        { k: 'qbitKeepTorrents', label: t('settings.field.qbitKeepTorrents.label'), help: t('settings.field.qbitKeepTorrents.help'), need: 'qbit' },
-      ] },
     ] },
-  { id: 'first', icon: 'sparkles', title: t('settings.first.title'), nav: t('settings.first.nav'), lead: t('settings.first.lead', LP),
+  { id: 'first', grp: 'dl', icon: 'sparkles', title: t('settings.first.title'), nav: t('settings.first.nav'), lead: t('settings.first.lead', LP),
     master: { k: 'firstGrab', label: t('settings.field.firstGrab.label'), help: t('settings.field.firstGrab.help') },
     groups: [
       { title: t('settings.first.group.what'), live: 'first', fields: [
@@ -1364,25 +1385,26 @@ const SETTINGS_UI = [
         { k: 'firstGrabFallback', label: t('settings.field.firstGrabFallback.label'), help: t('settings.field.firstGrabFallback.help'), dep: 'firstGrab' },
       ] },
     ] },
-  { id: 'merge', icon: 'merge', title: t('settings.merge.title'), nav: t('settings.merge.nav'), lead: t('settings.merge.lead'),
+  { id: 'merge', grp: 'files', icon: 'merge', title: t('settings.merge.title'), nav: t('settings.merge.nav'), lead: t('settings.merge.lead'),
     master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'qbit' },
     groups: [
-      { fields: [
-        { k: 'mergeOnly', label: t('settings.field.mergeOnly.label'), help: t('settings.field.mergeOnly.help'), dep: 'mergeEnabled' },
+      { title: t('settings.merge.group.scope'), fields: [
+        { k: 'mergeOnly', label: t('settings.field.mergeOnly.label'), help: t('settings.field.mergeOnly.help'), kind: 'choice', dep: 'mergeEnabled', options: [
+          [false, t('settings.field.mergeOnly.opt.both'), t('settings.field.mergeOnly.opt.both.help')],
+          [true, t('settings.field.mergeOnly.opt.only'), t('settings.field.mergeOnly.opt.only.help')],
+        ] },
+      ] },
+      { title: t('settings.merge.group.track'), fields: [
         { k: 'mergePrimaryDefault', label: t('settings.field.mergePrimaryDefault.label', LP), dep: 'mergeEnabled' },
         { k: 'mergeCredit', label: t('settings.field.mergeCredit.label'), help: t('settings.field.mergeCredit.help', { name: ucFirst(langName(LANG.pri) || '') }), dep: 'mergeEnabled' },
+      ] },
+      { title: t('settings.merge.group.donor'), fields: [
         { k: 'mergeMaxDonorGB', label: t('settings.field.mergeMaxDonorGB.label'), help: t('settings.field.mergeMaxDonorGB.help'), unit: 'GB', min: 1, dep: 'mergeEnabled' },
         { k: 'mergeSaveData', label: t('settings.field.mergeSaveData.label'), help: t('settings.field.mergeSaveData.help'), dep: 'mergeEnabled' },
         { k: 'mergeMaxOffsetSec', label: t('settings.field.mergeMaxOffsetSec.label'), unit: 's', min: 1, max: 600, dep: 'mergeEnabled' },
-        { k: 'mergeDeleteDonor', label: t('settings.field.mergeDeleteDonor.label'), help: t('settings.field.mergeDeleteDonor.help'), warn: true, dep: 'mergeEnabled' },
-      ] },
-      { title: t('nav.backups'), fields: [
-        { k: 'keepBackupDays', label: t('settings.field.keepBackupDays.label'), help: t('settings.field.keepBackupDays.help'), unit: t('unit.days'), min: 0 },
-        { k: 'maxBackupGB', label: t('settings.field.maxBackupGB.label'), help: t('settings.field.maxBackupGB.help'), unit: 'GB', min: 0 },
-        { k: 'backupDeleteVerified', label: t('settings.field.backupDeleteVerified.label'), help: t('settings.field.backupDeleteVerified.help') },
       ] },
     ] },
-  { id: 'sync', icon: 'refresh', title: t('sync.title'), lead: t('settings.sync.lead', LP),
+  { id: 'sync', grp: 'files', icon: 'refresh', title: t('sync.title'), lead: t('settings.sync.lead', LP),
     master: { k: 'syncCheckEnabled', label: t('settings.field.syncCheckEnabled.label'), help: t('settings.field.syncCheckEnabled.help') },
     groups: [
       { live: 'sync', fields: [
@@ -1390,21 +1412,37 @@ const SETTINGS_UI = [
         { k: 'syncWarnMs', label: t('settings.field.syncWarnMs.label'), help: t('settings.field.syncWarnMs.help'), unit: 'ms', min: 20, step: 10, dep: 'syncCheckEnabled' },
       ] },
     ] },
-  { id: 'gpu', icon: 'zap', title: t('settings.gpu.title'), lead: t('settings.gpu.lead'),
-    master: { k: 'useGpu', label: t('settings.field.useGpu.label'), help: t('settings.field.useGpu.help'), need: 'speech' },
+  { id: 'gpu', grp: 'files', icon: 'zap', title: t('settings.listen.title'), lead: t('settings.listen.lead'),
+    meta: () => (S.ov?.gpu?.lastCheck?.ok && setVal('useGpu') ? 'GPU' : ''),
+    master: { k: 'verifySpeech', label: t('settings.field.verifySpeech.label'), help: t('settings.field.verifySpeech.help'), need: 'speech' },
     groups: [
-      { title: t('settings.gpu.group.model'), fields: [
-        { k: 'speechModel', label: t('settings.field.speechModel.label'), help: t('settings.field.speechModel.help'), kind: 'choice', need: 'speech', options: [
+      { title: t('settings.gpu.group.model'), live: 'listen', fields: [
+        { k: 'speechModel', label: t('settings.field.speechModel.label'), help: t('settings.field.speechModel.help'), kind: 'choice', need: 'speech', dep: 'verifySpeech', options: [
           ['base', t('settings.field.speechModel.opt.base'), t('settings.field.speechModel.opt.base.help')],
           ['small', t('settings.field.speechModel.opt.small'), t('settings.field.speechModel.opt.small.help')],
         ] },
       ] },
+      { title: t('settings.gpu.title'), fields: [
+        { k: 'useGpu', label: t('settings.field.useGpu.label'), help: t('settings.field.useGpu.help'), need: 'speech', dep: 'verifySpeech' },
+      ] },
     ] },
-  { id: 'notify', icon: 'bell', title: t('settings.notify.title'), lead: t('settings.notify.lead'),
+  { id: 'conn', grp: 'sys', icon: 'plug', title: t('settings.conn.title'), lead: t('settings.conn.lead'),
+    meta: () => { const c = connStates(); return `${c.filter(Boolean).length}/${c.length}`; } },
+  { id: 'notify', grp: 'sys', icon: 'bell', title: t('settings.notify.title'), lead: t('settings.notify.lead'),
+    meta: () => (SET_NEEDS.notify[0]() ? '' : t('settings.offShort')),
     groups: [
       { fields: [
         { k: 'notifyProposals', label: t('settings.field.notifyProposals.label'), need: 'notify' },
         { k: 'notifyDownloads', label: t('settings.field.notifyDownloads.label'), need: 'notify' },
+      ] },
+    ] },
+  { id: 'backups', grp: 'sys', icon: 'archive', title: t('nav.backups'), lead: t('settings.backups.lead'),
+    meta: () => `${setVal('keepBackupDays')} ${t('unit.days')}`,
+    groups: [
+      { fields: [
+        { k: 'keepBackupDays', label: t('settings.field.keepBackupDays.label'), help: t('settings.field.keepBackupDays.help'), unit: t('unit.days'), min: 0 },
+        { k: 'maxBackupGB', label: t('settings.field.maxBackupGB.label'), help: t('settings.field.maxBackupGB.help'), unit: 'GB', min: 0 },
+        { k: 'backupDeleteVerified', label: t('settings.field.backupDeleteVerified.label'), help: t('settings.field.backupDeleteVerified.help') },
       ] },
     ] },
 ];
@@ -1416,14 +1454,23 @@ const SET_NEEDS = {
 };
 const setVal = (k) => (k in S.draft ? S.draft[k] : S.settings.settings[k]);
 const setDef = (k) => S.settings.defaults?.[k];
-const keysOf = (f) => (f.k2 ? [f.k, f.k2] : [f.k]);
+const keysOf = (f) => f.keys || (f.k2 ? [f.k, f.k2] : [f.k]);
+// Která volba složeného pole (kind: 'mode') odpovídá hodnotám z `get`; null = žádná (starší vlastní kombinace)
+const modeOf = (f, get = setVal) => f.options.find((o) => o[4](modeVals(f.keys, get)))?.[0] ?? null;
+// Stav připojení pro souhrn „5/7“ v menu (stejné pořadí jako karty v sekci Připojení)
+const connStates = () => {
+  const ov = S.ov || {};
+  return [ov.radarr, ov.sonarr, ov.qbit && ov.versions?.qbit, ov.speech, ov.gpu?.lastCheck?.ok, ov.notify?.telegram, ov.notify?.ntfy].map(Boolean);
+};
 const needOk = (f) => !f.need || !!SET_NEEDS[f.need][0]();
 S.setQ = '';
+S.setSec = lsGet('setSec', 'lang');
+S.seeding = null; // požadavky indexerů na seedování (GET /api/seeding) – načte se při prvním otevření Nastavení
 
 function fmtSetting(f, k, v) {
-  if (typeof v === 'boolean') return v ? t('settings.value.on') : t('settings.value.off');
   if (f.kind === 'res') return `${v}p`;
   if (f.options) return f.options.find(([x]) => x === v)?.[1] ?? v;
+  if (typeof v === 'boolean') return v ? t('settings.value.on') : t('settings.value.off');
   if (f.kind === 'lang') return v ? langName(v) : t('settings.value.unset');
   if (f.kind === 'locale') return v === 'auto' ? t('settings.value.autoLocale') : langName(v);
   if (f.kind === 'list') return v || t('settings.value.empty');
@@ -1454,6 +1501,12 @@ function setError(f) {
 function setControl(f) {
   const v = setVal(f.k);
   const id = `set-${f.k}`;
+  if (f.kind === 'mode') {
+    const cur = modeOf(f);
+    return `<div class="mode-ctl"><div class="choices" role="radiogroup" aria-labelledby="${id}-l">${f.options.map(([val, l, d]) => `
+      <label class="choice"><input type="radio" name="${id}" data-mode="${f.k}" value="${val}" ${cur === val ? 'checked' : ''}><span><b>${esc(l)}</b><small>${esc(d)}</small></span></label>`).join('')}</div>
+      <p class="mode-custom" hidden>${icon('alert')}<span>${t('settings.mode.custom')}</span></p></div>`;
+  }
   if (f.kind === 'choice') {
     return `<div class="choices" role="radiogroup" aria-labelledby="${id}-l">${f.options.map(([val, l, d]) => `
       <label class="choice"><input type="radio" name="${id}" data-k="${f.k}" value="${val}" ${v === val ? 'checked' : ''}><span><b>${esc(l)}</b><small>${esc(d)}</small></span></label>`).join('')}</div>`;
@@ -1480,17 +1533,18 @@ function setControl(f) {
 }
 
 function setRow(f, group, master) {
-  const block = f.kind === 'choice' || f.kind === 'list';
+  const block = f.kind === 'choice' || f.kind === 'mode' || f.kind === 'list';
   const id = `set-${f.k}`;
-  const def = keysOf(f).map((k) => fmtSetting(f, k, setDef(k))).join(' – ');
+  const def = f.kind === 'mode'
+    ? f.options.find((o) => o[0] === modeOf(f, setDef))?.[1] ?? ''
+    : keysOf(f).map((k) => fmtSetting(f, k, setDef(k))).join(' – ');
   const needMsg = needOk(f) ? '' : SET_NEEDS[f.need][1];
-  const lbl = f.kind === 'choice' ? `<span class="f-label" id="${id}-l">${esc(f.label)}</span>` : `<label class="f-label" for="${id}">${esc(f.label)}</label>`;
+  const lbl = block && f.kind !== 'list' ? `<span class="f-label" id="${id}-l">${esc(f.label)}</span>` : `<label class="f-label" for="${id}">${esc(f.label)}</label>`;
   return `<div class="field ${block ? 'block' : ''} ${f.kind === 'res' ? 'wrap-m' : ''} ${master ? 'master' : ''}" data-keys="${keysOf(f).join(' ')}" ${f.dep ? `data-dep="${f.dep}"` : ''} ${needMsg ? 'data-need-off' : ''}
       data-search="${esc(fold([f.label, f.help, group, keysOf(f).join(' ')].filter(Boolean).join(' ')))}">
     <div class="f-text">
       <div class="f-head">${lbl}${f.restart ? `<span class="chip xs" title="${t('settings.restartTitle')}">${t('settings.restart')}</span>` : ''}</div>
       ${f.help ? `<small class="${f.warn ? 'f-warn' : ''}">${f.warn ? icon('alert') : ''}${esc(f.help)}</small>` : ''}
-      ${needMsg ? `<small class="f-need">${icon('plug')}${esc(needMsg)}</small>` : ''}
       <small class="f-err" role="alert"></small>
     </div>
     <div class="f-ctl">
@@ -1561,26 +1615,30 @@ function setSection(s) {
     }).join('')}
     ${s.id === 'gpu' ? `<div class="set-group" data-search-group><h3>${t('settings.gpu.group.check')}</h3><div class="field" data-search="${esc(fold(`${t('settings.gpu.check.label')} ${t('settings.gpu.check.help')} ${t('settings.gpu.title')} gpu vulkan test`))}"><div class="f-text"><span class="f-label">${t('settings.gpu.check.label')}</span><small>${t('settings.gpu.check.help')}</small></div><div class="f-ctl"><button class="btn sm" data-act="gpucheck" ${needOk({ need: 'speech' }) ? '' : 'disabled'}>${icon('zap')}<span>${t('settings.gpu.check.button')}</span></button><span class="f-reset-space"></span></div></div><div class="set-live" data-live="gpu" aria-live="polite"></div></div>` : ''}
     ${s.id === 'notify' ? `<div class="set-group"><div class="field" data-search="${esc(fold(`${t('settings.notify.test.label')} test ${t('settings.notify.title')}`))}"><div class="f-text"><span class="f-label">${t('settings.notify.test.label')}</span><small>${t('settings.notify.test.help')}</small></div><div class="f-ctl"><button class="btn sm" data-act="testnotify" ${needOk({ need: 'notify' }) ? '' : 'disabled'}>${icon('bell')}<span>${t('settings.notify.test.button')}</span></button><span class="f-reset-space"></span></div></div></div>` : ''}`;
+  // Co sekci chybí (qBittorrent, whisper, kanál notifikací) – jednou nahoře, s odkazem na Připojení
+  const needs = s.id === 'conn' ? [] : [...new Set([s.master, ...(s.groups || []).flatMap((g) => g.fields)].filter((f) => f && f.need && !needOk(f)).map((f) => f.need))];
+  const grp = SET_GROUPS.find(([g]) => g === s.grp)?.[1] || '';
   return `<section class="card set-sec" id="s-${s.id}" data-sec="${s.id}" aria-labelledby="h-${s.id}">
     <header class="set-head">
       <div class="set-ic">${icon(s.icon)}</div>
-      <div><h2 id="h-${s.id}">${s.title}</h2><p>${esc(s.lead)}</p></div>
+      <div><span class="set-crumb">${t('nav.settings')} · ${grp}</span><h2 id="h-${s.id}" tabindex="-1">${s.title}</h2><p>${esc(s.lead)}</p></div>
     </header>
+    ${needs.length ? `<div class="set-needs" role="status">${icon('plug')}<span>${needs.map((n) => esc(SET_NEEDS[n][1])).join(' · ')}</span><button type="button" class="btn ghost sm" data-act="setjump" data-sec="conn">${t('settings.conn.title')}</button></div>` : ''}
     ${body}
   </section>`;
 }
 
-let setSpy = null;
 function renderSettings() {
   const el = $('#view-settings');
   if (!S.settings?.settings) { el.innerHTML = '<div class="skeleton" style="height:300px"></div>'; return; }
   const hadFocus = document.activeElement?.id === 'set-q';
+  if (!SETTINGS_UI.some((x) => x.id === S.setSec)) S.setSec = 'lang';
   el.innerHTML = `
     <div class="page-head"><div><h1>${t('nav.settings')}</h1><p>${t('settings.lead', { file: '<span class="mono">.env</span>' })}</p></div></div>
     <div class="set-layout">
       <aside class="set-nav">
         <label class="set-q"><span class="sr-only">${t('settings.search')}</span>${icon('search')}<input class="input" id="set-q" type="search" placeholder="${t('settings.search')}" value="${esc(S.setQ)}" autocomplete="off"><kbd aria-hidden="true">/</kbd></label>
-        <nav aria-label="${t('settings.navLabel')}">${SETTINGS_UI.map((s) => `<button type="button" data-act="setjump" data-sec="${s.id}">${icon(s.icon)}<span>${s.nav || s.title}</span><i class="n-state"></i></button>`).join('')}</nav>
+        <nav aria-label="${t('settings.navLabel')}">${SET_GROUPS.map(([g, title]) => `<div class="set-navgroup"><h3>${title}</h3>${SETTINGS_UI.filter((s) => s.grp === g).map((s) => `<button type="button" data-act="setjump" data-sec="${s.id}">${icon(s.icon)}<span>${s.nav || s.title}</span><i class="n-state"></i></button>`).join('')}</div>`).join('')}</nav>
       </aside>
       <div class="set-main">
         ${SETTINGS_UI.map(setSection).join('')}
@@ -1596,13 +1654,11 @@ function renderSettings() {
   settingsSync();
   settingsFilter();
   settingsLive();
-  // Zvýraznění aktuální sekce v navigaci podle scrollování
-  setSpy?.disconnect();
-  setSpy = new IntersectionObserver((entries) => {
-    const vis = entries.filter((x) => x.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-    if (vis) $$('.set-nav nav button').forEach((b) => b.setAttribute('aria-current', b.dataset.sec === vis.target.dataset.sec));
-  }, { rootMargin: '-90px 0px -55% 0px' });
-  $$('.set-sec').forEach((s) => setSpy.observe(s));
+  // Požadavky indexerů na seedování – jednou, pak už jen z paměti (mění se zřídka)
+  if (!S.seeding) {
+    S.seeding = { loading: true };
+    api('GET', 'seeding').then((r) => { S.seeding = r; }, () => { S.seeding = { indexers: [], holds: 0, failed: true }; }).finally(() => { if (S.tab === 'settings') settingsLive(); });
+  }
 }
 
 // Stav polí podle rozpracovaných změn: změněno, chyba, závislosti, tlačítko „výchozí“, lišta s uložením
@@ -1623,6 +1679,12 @@ function settingsSync() {
     $('.f-err', row).textContent = err;
     // neplatnou hodnotu musí jít opravit i ve vypnuté části
     $$('input, select', row).forEach((i) => { i.disabled = (depOff && !err) || row.hasAttribute('data-need-off'); i.setAttribute('aria-invalid', !!err); });
+    if (f.kind === 'mode') {
+      // Volba odvozená z několika klíčů: zaškrtnout podle současných hodnot (i po „výchozí“ a „zahodit“)
+      const cur = modeOf(f);
+      $$('input[data-mode]', row).forEach((i) => { i.checked = i.value === cur; });
+      $('.mode-custom', row).hidden = cur !== null;
+    }
     const reset = $('.f-reset', row);
     const isDef = keys.every((k) => setVal(k) === setDef(k));
     reset.classList.toggle('gone', isDef || depOff);
@@ -1637,7 +1699,7 @@ function settingsSync() {
     const st = $(`.set-nav [data-sec="${s.id}"] .n-state`);
     if (!st) continue;
     st.className = `n-state ${secChanged[s.id] ? 'dot' : off ? 'off' : ''}`;
-    st.textContent = secChanged[s.id] ? '' : off ? t('settings.offShort') : '';
+    st.textContent = secChanged[s.id] ? '' : off ? t('settings.offShort') : s.meta?.() || '';
     st.title = secChanged[s.id] ? t('count.unsaved', { count: secChanged[s.id] }) : off ? t('settings.offTitle') : '';
   }
   const n = Object.keys(S.draft).length;
@@ -1673,6 +1735,54 @@ function settingsLive() {
         <div class="meter-row"><span>${t('settings.live.today')}</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${lim}" aria-valuenow="${today}" aria-label="${t('settings.live.todayLabel')}"><i style="width:${Math.min(100, (today / lim) * 100)}%"></i></div><b class="num">${today} / ${lim}</b></div>
         ${lines.filter(Boolean).map((l) => `<p>${l}</p>`).join('')}`;
     }
+  }
+  // Jazyky: kolik položek je na které úrovni – ať je vidět, co volba jazyků znamená pro knihovnu
+  const ladder = $('[data-live="ladder"]');
+  if (ladder) {
+    const counts = [0, 0, 0, 0];
+    for (const i of S.items || []) if (i.current && counts[i.current.tier] != null) counts[i.current.tier]++;
+    const total = counts.reduce((a, b) => a + b, 0);
+    ladder.hidden = !total;
+    ladder.innerHTML = `<p>${icon('layers')}<span>${t('settings.live.ladder')}</span></p>
+      <ol class="ladder">${[3, 2, 1, 0].map((x, n) => `<li><span class="num">${n + 1}</span><i style="background:var(--t${x})"></i><span>${esc(TIER_LONG[x])}</span><b class="num">${counts[x]}</b></li>`).join('')}</ol>`;
+  }
+  // Ověření poslechem: kolik je ověřeno a kolik stop má špatnou značku
+  const listen = $('[data-live="listen"]');
+  if (listen) {
+    const items = S.items || [];
+    const done = items.filter(heard).length;
+    const wrong = items.filter((i) => i.langFixable).length;
+    listen.hidden = !items.length || !setVal('verifySpeech');
+    listen.innerHTML = `
+      <div class="meter-row"><span>${t('settings.live.listenDone')}</span><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${items.length}" aria-valuenow="${done}" aria-label="${t('settings.live.listenDone')}"><i style="width:${items.length ? (done / items.length) * 100 : 0}%"></i></div><b class="num">${done} / ${items.length}</b></div>
+      ${wrong ? `<p>${icon('alert')}<span>${t('settings.live.listenWrong', { items: t('count.items', { count: wrong }) })}</span></p>` : ''}`;
+  }
+  // Torrenty po dokončení: co se stane s torrentem z kterého indexeru (podle rozpracované volby)
+  const ix = $('[data-live="indexers"]');
+  if (ix) {
+    const f = SET_FIELDS.find((x) => x.kind === 'mode');
+    const mode = modeOf(f);
+    const sd = S.seeding || {};
+    const byName = new Map();
+    for (const i of sd.indexers || []) {
+      const p = byName.get(i.name) || { name: i.name, ratio: null, minutes: null };
+      p.ratio = Math.max(p.ratio || 0, i.ratio || 0) || null;
+      p.minutes = Math.max(p.minutes || 0, i.minutes || 0) || null;
+      byName.set(i.name, p);
+    }
+    const list = [...byName.values()].sort((a, b) => Number(Boolean(b.ratio || b.minutes)) - Number(Boolean(a.ratio || a.minutes)) || a.name.localeCompare(b.name, I18N.locale));
+    const time = (m) => (m >= 120 ? `${Math.round(m / 6) / 10} h` : `${m} min`);
+    const out = (i) => {
+      const need = [i.ratio ? t('settings.live.ixRatio', { ratio: i.ratio }) : null, i.minutes ? time(i.minutes) : null].filter(Boolean).join(t('settings.live.ixOr'));
+      if (mode === 'never') return [t('settings.live.ixKept'), false];
+      if (mode === 'seed' && need) return [t('settings.live.ixHeld', { need }), true];
+      return [t('settings.live.ixNow'), false];
+    };
+    ix.hidden = !needOk(f) || sd.loading || !list.length;
+    ix.innerHTML = `<p>${icon('layers')}<span>${t('settings.live.ixTitle')}</span></p>
+      <div class="ix-wrap"><table class="ix-table"><thead><tr><th scope="col">${t('settings.live.ixIndexer')}</th><th scope="col">${t('settings.live.ixRatioHead')}</th><th scope="col">${t('settings.live.ixTimeHead')}</th><th scope="col">${t('settings.live.ixWhat')}</th></tr></thead>
+      <tbody>${list.map((i) => { const [txt, held] = out(i); return `<tr><th scope="row">${esc(i.name)}</th><td class="num">${i.ratio ?? '–'}</td><td class="num">${i.minutes ? time(i.minutes) : '–'}</td><td class="${held ? 'held' : ''}">${esc(txt)}</td></tr>`; }).join('')}</tbody></table></div>
+      ${sd.holds ? `<p>${icon('clock')}<span>${t('settings.live.ixHolds', { torrents: t('count.torrents', { count: sd.holds }) })}</span></p>` : ''}`;
   }
   const sync = $('[data-live="sync"]');
   if (sync) {
@@ -1755,21 +1865,34 @@ function settingsFilter() {
       secHit ||= gHit;
     }
     for (const r of $$(':scope > .conn-grid > [data-search], :scope > .set-group:not([data-search-group]) > [data-search]', sec)) { const hit = !q || r.dataset.search.includes(q); r.hidden = !hit; secHit ||= hit; }
-    sec.hidden = !secHit;
-    $(`.set-nav [data-sec="${sec.dataset.sec}"]`).hidden = !secHit;
+    // Bez hledání je vidět jen vybraná sekce; při hledání všechny, kde se něco našlo
+    sec.hidden = q ? !secHit : sec.dataset.sec !== S.setSec;
+    const nav = $(`.set-nav [data-sec="${sec.dataset.sec}"]`);
+    nav.hidden = !secHit;
+    nav.setAttribute('aria-current', !q && sec.dataset.sec === S.setSec);
     any ||= secHit;
   }
+  $('.set-main').classList.toggle('searching', Boolean(q));
   $('.set-empty').hidden = any;
 }
 
 function onSettingInput(e) {
   const t = e.target;
   if (t.id === 'set-q') { S.setQ = t.value; settingsFilter(); return; }
+  if (t.dataset?.mode && S.settings && t.checked) {
+    // Složená volba: nastaví všechny své klíče najednou
+    const f = SET_FIELDS.find((x) => x.kind === 'mode' && x.k === t.dataset.mode);
+    const set = f?.options.find((o) => o[0] === t.value)?.[3] || {};
+    for (const [k, v] of Object.entries(set)) { if (v === S.settings.settings[k]) delete S.draft[k]; else S.draft[k] = v; }
+    settingsSync();
+    return;
+  }
   const k = t.dataset?.k;
   if (!k || !S.settings || (t.type === 'radio' && !t.checked)) return;
   const st = S.settings.settings;
   let v = t.type === 'checkbox' ? t.checked : t.value;
   if (typeof setDef(k) === 'number') v = String(v).trim() === '' ? NaN : Number(v);
+  else if (typeof setDef(k) === 'boolean' && t.type === 'radio') v = v === 'true';
   if (v === st[k]) delete S.draft[k]; else S.draft[k] = v;
   settingsSync();
 }
@@ -1998,8 +2121,16 @@ async function act(btn, e) {
     case 'save': return saveSettings(btn);
     case 'discard': S.draft = {}; return renderSettings();
     case 'setjump': {
-      $$('.set-nav nav button').forEach((b) => b.setAttribute('aria-current', b === btn));
-      $(`#s-${d.sec}`)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      // Jedna sekce na obrazovku: přepnout, zrušit hledání a začít nahoře
+      S.setSec = d.sec;
+      lsSet('setSec', d.sec);
+      S.setQ = '';
+      const q = $('#set-q');
+      if (q) q.value = '';
+      settingsFilter();
+      settingsLive();
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      $(`#h-${d.sec}`)?.focus?.();
       return undefined;
     }
     case 'setdefault': {
@@ -2007,7 +2138,7 @@ async function act(btn, e) {
         const def = setDef(k);
         if (def === S.settings.settings[k]) delete S.draft[k]; else S.draft[k] = def;
         $$(`#view-settings input[data-k="${k}"], #view-settings select[data-k="${k}"]`).forEach((i) => {
-          if (i.type === 'checkbox') i.checked = def; else if (i.type === 'radio') i.checked = i.value === def; else i.value = def;
+          if (i.type === 'checkbox') i.checked = def; else if (i.type === 'radio') i.checked = i.value === String(def); else i.value = def;
         });
       }
       settingsSync();
