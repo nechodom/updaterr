@@ -42,7 +42,8 @@ const groupKeyOf = (item) => `sonarr:${item.arrId}:multi`;
 // Stejný release bývá v návrhu dvakrát (výměna souboru i přidání zvuku) – sloučení má proto vlastní ID,
 // jinak by tlačítko "Stáhnout" mohlo spustit sloučení (nebo naopak). Výměna si nechává původní ID.
 const hash10 = (s) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
-const candId = (c) => hash10(c.kind === 'merge' ? `merge|${c.guid}` : c.kind === 'cutmatch' ? `cutmatch|${c.guid}|${c.donor?.guid}` : String(c.guid));
+// U dalšího dabingu je v id i jazyk: stejný release (CZ/SK) může být v jednom návrhu donorem pro dva jazyky
+const candId = (c) => hash10(c.kind === 'merge' ? `merge|${c.guid}${c.extraLang ? `|${c.mergeLang}` : ''}` : c.kind === 'cutmatch' ? `cutmatch|${c.guid}|${c.donor?.guid}` : String(c.guid));
 // Kandidát podle ID (řetězec), nebo podle pořadí (číslo – jen interní volání)
 function resolveCandidate(p, ref) {
   const list = p?.candidates || [];
@@ -412,7 +413,7 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
   // Dabing ke stávající verzi (sloučení bez jiného střihu) je lepší než výměna verze – tu pak nenabízet
   // Jen přidávat zvuk: žádná výměna celého souboru (ani za jinou verzi filmu s dabingem – cutmatch)
   if (mergeOnly(st)) return { candidates: [], multi: [], merges, combos: [], stats };
-  const combos = merges.some((m) => !m.otherCut) ? [] : cutMatchCandidates(item, releases, ctx);
+  const combos = merges.some((m) => !m.otherCut && !m.extraLang) ? [] : cutMatchCandidates(item, releases, ctx);
   return { candidates: rank(out, wantCodec), multi: rank(multi, wantCodec), merges, combos, stats };
 }
 
@@ -807,11 +808,19 @@ function cachedSearch(client, key, run, now = Date.now()) {
   return promise;
 }
 
-async function fetchReleases(ctx, item) {
+// fresh = nebrat z paměti (ruční „Hledat znovu“, webhook) – výsledek se ale do paměti uloží.
+// Vrací { releases, cached } – cached = nešlo se na indexery.
+async function fetchReleasesInfo(ctx, item, { fresh = false } = {}) {
   const client = item.app === 'radarr' ? ctx.radarr : ctx.sonarr;
   const params = item.app === 'radarr' ? { movieId: item.arrId } : { seriesId: item.arrId, seasonNumber: item.season };
-  return cachedSearch(client, JSON.stringify(params), () => client.searchReleases(params));
+  const key = JSON.stringify(params);
+  if (fresh) searchCache.get(client)?.delete(key);
+  let cached = true;
+  const releases = await cachedSearch(client, key, () => { cached = false; return client.searchReleases(params); });
+  return { releases, cached };
 }
+
+const fetchReleases = async (ctx, item, opts) => (await fetchReleasesInfo(ctx, item, opts)).releases;
 
 // Ostatní série téhož seriálu, které jde nahradit balíkem (ne ty, které se právě stahují)
 function siblingsOf(ctx, item) {
@@ -889,17 +898,18 @@ function upsertGroupProposal(ctx, item, fresh, { reason, silent }) {
 }
 
 // Hledání pro jednu položku. Vytvoří/aktualizuje návrh(y) a případně spustí automatické stažení.
-async function searchItem(ctx, item, { reason = t('search.reason.schedule'), silent = false } = {}) {
+async function searchItem(ctx, item, { reason = t('search.reason.schedule'), silent = false, fresh = false } = {}) {
   // Položka bez souboru (první stažení) – hodnotí se jinak, není co upgradovat (firstgrab.js)
   if (item.missing) return ctx.firstGrab.search(item, { reason });
   const { store } = ctx;
   const st = store.settings;
   const t0 = Date.now();
-  store.countSearch();
   item.searching = true;
   let releases;
   try {
-    releases = await fetchReleases(ctx, item);
+    const r = await fetchReleasesInfo(ctx, item, { fresh });
+    releases = r.releases;
+    if (!r.cached) store.countSearch(); // do denního limitu jen hledání, které opravdu šlo na indexery
   } finally {
     item.searching = false;
   }
@@ -917,6 +927,10 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
       store.log('warn', t('search.langCheckFailed', { label: itemLabel(item), error: e.message }));
     }
   }
+  // Další dabingy (extraLang) úroveň nezvedají: v návrhu jdou až za vše ostatní a nerozhodují o tom,
+  // jestli se pro hlavní jazyk zkusí sada epizod nebo jiná verze filmu
+  const extras = merges.filter((m) => m.extraLang);
+  merges = merges.filter((m) => !m.extraLang);
   let top = withCutMatch(arrange(candidates.slice(0, st.candidatesPerProposal), merges), combos);
 
   // Žádný balík → zkusit sadu jednotlivých epizod; žádný donor s celou sérií → přidat zvuk z torrentů epizod
@@ -933,6 +947,8 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
       store.log('warn', t('search.episodeSetFailed', { label: itemLabel(item), error: e.message }));
     }
   }
+
+  top = [...top, ...extras];
 
   item.lastSearchedAt = new Date().toISOString();
   item.searchCount = (item.searchCount || 0) + 1;
@@ -1057,7 +1073,8 @@ class Searcher {
     this.busy = true;
     this.current = job.key;
     try {
-      await searchItem(this.ctx, item, { reason: job.reason });
+      // z ruční fronty (Hledat znovu, webhook, změna v knihovně) vždy čerstvě, plánovaná kontrola smí z paměti
+      await searchItem(this.ctx, item, { reason: job.reason, fresh: idx >= 0 });
     } catch (e) {
       item.lastSearchedAt = new Date().toISOString();
       item.lastResult = { error: e.message };

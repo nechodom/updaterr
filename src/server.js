@@ -251,7 +251,17 @@ route('PUT', '/api/settings', async (req) => {
   const langsChanged = [store.settings.language, store.settings.secondLanguage].join() !== langsBefore;
   if (langsChanged) resetForLanguages();
   // Jiné další dabingy: znovu spočítat, co kterému souboru chybí (jinak až při příštím načtení knihovny)
-  else if (store.settings.extraLanguages !== extraBefore) syncLibrary(ctx).catch((e) => store.log('warn', e.message));
+  else if (store.settings.extraLanguages !== extraBefore) {
+    for (const p of Object.values(store.s.proposals)) {
+      if (p.status !== 'pending' || ctx.inflight.has(p.id)) continue;
+      const keep = (p.candidates || []).filter((c) => !c.extraLang || L.extra().includes(c.mergeLang));
+      if (keep.length === (p.candidates || []).length) continue;
+      p.candidates = keep;
+      p.updatedAt = new Date().toISOString();
+      if (!keep.length) Object.assign(p, { status: 'expired', note: I18N.t('search.note.nothingNow') });
+    }
+    syncLibrary(ctx).catch((e) => store.log('warn', e.message));
+  }
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy
