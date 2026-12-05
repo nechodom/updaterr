@@ -58,7 +58,8 @@ class Downloads {
     store.log('info', t('download.verifyingAlive', { label, title: cand.title }));
     store.countSearch();
     const searched = cand.searchSeason != null ? store.s.items[`sonarr:${item.arrId}:${cand.searchSeason}`] || item : item;
-    const releases = await fetchReleases(this.ctx, searched);
+    // čerstvě: jde o to ověřit seedy teď a obnovit cache releasů v Radarru/Sonarru
+    const releases = await fetchReleases(this.ctx, searched, { fresh: true });
     const find = (x) => releases.find((r) => r.guid === x.guid) || releases.find((r) => r.indexerId === x.indexerId && r.title === x.title);
     const dead = (r) => r.protocol !== 'usenet' && (Number(r.seeders) || 0) < st.minSeeders;
     const gone = (title) => {
