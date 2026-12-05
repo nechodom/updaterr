@@ -375,6 +375,19 @@ of every item. The button with the layers icon in the header switches to the **c
 1.3.0) and back. The choice is remembered per browser; data, settings and the API are the same in both.
 </details>
 
+<details>
+<summary><b>New version notice and change log</b></summary>
+
+Twice a day Updaterr asks GitHub for the list of this project's releases. When a newer one exists, its number
+appears in the header, a notification lands in the bell and (optionally) in Telegram / ntfy with a short list of
+changes. Clicking it opens **What's new**: the release notes of the new version, of the one you run and of the older
+ones, plus the command to update. After you update, the bell tells you once what changed.
+
+The request carries nothing about your library or settings. Turn it off in Settings → Notifications → *Check for new
+versions* or with `UPDATE_CHECK=false`; Updaterr then never contacts GitHub. Updating itself is always up to you:
+`git pull && docker compose up -d --build`.
+</details>
+
 ## Integrations
 
 ### Telegram (recommended: "Download" buttons right in the message)

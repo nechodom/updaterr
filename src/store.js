@@ -49,6 +49,9 @@ const DEFAULT_SETTINGS = {
   seedRespectIndexer: false,  // dostažený torrent smazat až po splnění požadavků indexeru na seedování (Radarr/Sonarr ← Prowlarr)
   notifyProposals: true,
   notifyDownloads: true,
+  notifyUpdates: true,        // nová verze Updaterru i do Telegramu/ntfy (ve zvonku ve webu je vždy)
+  // Kontrola nové verze (updates.js): jediný dotaz na vydání projektu na GitHubu, bez údajů o instalaci
+  updateCheck: !/^(0|false|no|off)$/i.test(env.UPDATE_CHECK || ''),
   // Slučování stop: stáhnout jen chybějící jazyk a přidat ho do stávajícího souboru
   mergeEnabled: true,
   mergeOnly: false,           // jen přidávat zvuk: nikdy nenabízet výměnu celého souboru (kvalitu videa řídí Radarr/Sonarr)

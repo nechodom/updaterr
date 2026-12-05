@@ -412,6 +412,19 @@ Tlačítko s ikonou vrstev v záhlaví přepne na **původní vzhled** (web tak,
 pamatuje pro prohlížeč; data, nastavení i API jsou v obou stejné.
 </details>
 
+<details>
+<summary><b>Upozornění na novou verzi a seznam změn</b></summary>
+
+Dvakrát denně se Updaterr zeptá GitHubu na seznam vydání tohoto projektu. Když existuje novější, objeví se její
+číslo v záhlaví, přijde oznámení do zvonku a (volitelně) do Telegramu / ntfy se stručným seznamem změn. Kliknutím
+se otevře **Co je nového**: poznámky k nové verzi, k té, která běží, i ke starším, a příkaz k aktualizaci. Po
+aktualizaci zvonek jednou řekne, co se změnilo.
+
+Dotaz neobsahuje nic o knihovně ani nastavení. Vypíná se v Nastavení → Notifikace → *Kontrolovat nové verze* nebo
+pomocí `UPDATE_CHECK=false`; Updaterr se pak GitHubu neptá vůbec. Samotná aktualizace je vždy na tobě:
+`git pull && docker compose up -d --build`.
+</details>
+
 ## Napojení
 
 ### Telegram (doporučeno – tlačítka „Stáhnout“ přímo ve zprávě)

@@ -20,6 +20,7 @@ const { TorrentCleanup } = require('./cleanup');
 const { Seeding, criteriaOf } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
+const { Updates } = require('./updates');
 const { attachJobs } = require('./jobs');
 const { send, publicCand, csrfBlocked } = require('./http');
 const { FirstGrab } = require('./firstgrab');
@@ -75,6 +76,7 @@ ctx.torrentCleanup = new TorrentCleanup(ctx);
 ctx.backups = new Backups(ctx);
 ctx.firstGrab = new FirstGrab(ctx);
 ctx.jellyseerr = new Jellyseerr(env);
+ctx.updates = new Updates(ctx, { quiet: READ_ONLY });
 
 attachJobs(ctx);
 ctx.versions = {};
@@ -140,6 +142,7 @@ function overview() {
   items.forEach((i) => tiers[i.current.tier]++);
   return {
     version: require('../package.json').version,
+    update: ctx.updates.summary(),
     radarr: ctx.radarr.enabled, sonarr: ctx.sonarr.enabled,
     notify: { telegram: ctx.notify.telegram, ntfy: ctx.notify.ntfy },
     qbit: ctx.qbit.enabled,
@@ -531,6 +534,9 @@ async function checkGpu(reason) {
 route('POST', '/api/gpu/check', () => checkGpu(I18N.t('search.reason.manual')));
 
 route('POST', '/api/notify/test', async () => { await ctx.notify.test(); return { ok: true }; });
+// Nové verze a seznam změn (updates.js)
+route('GET', '/api/updates', () => ctx.updates.view());
+route('POST', '/api/updates/check', async () => { await ctx.updates.check({ force: true }); return ctx.updates.view(); });
 
 // Notifikační centrum (inbox.js) – nejnovější první; u návrhů i to, jestli ještě čekají na rozhodnutí
 route('GET', '/api/notifications', () => ({
@@ -596,7 +602,7 @@ route('GET', '/api/health', () => ({ ok: true }));
 
 // V náhledu (READ_ONLY) jde měnit jen stav v data/ – nastavení, hledané jazyky, hlídání, odmítnutí návrhu
 const READ_ONLY_ALLOWED = [/^\/api\/settings$/, /^\/api\/sync$/, /^\/api\/items\/[^/]+\/(languages|codec|watch|ignore)$/, /^\/api\/proposals\/[^/]+\/reject$/,
-  /^\/api\/notifications(\/[^/]+)?$/];
+  /^\/api\/notifications(\/[^/]+)?$/, /^\/api\/updates\/check$/];
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -675,6 +681,10 @@ async function main() {
     store.log('info', I18N.t('server.qbitNotSet'));
   }
   server.listen(PORT, () => store.log('info', I18N.t(READ_ONLY ? 'server.listeningReadOnly' : 'server.listening', { port: PORT })));
+  // Nová verze: krátce po startu a pak každou hodinu (na GitHub jde dotaz nejvýš jednou za 12 h)
+  const updatesTick = () => ctx.updates.tick().catch((e) => store.log('warn', e.message));
+  setTimeout(updatesTick, 20_000).unref();
+  setInterval(updatesTick, 3600e3).unref();
   if (READ_ONLY) {
     await syncLibrary(ctx);
     setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), Math.max(5, store.settings.librarySyncMin) * 60e3);

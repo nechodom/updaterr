@@ -37,4 +37,41 @@ async function copyText(text, { nav = globalThis.navigator, doc = globalThis.doc
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText };
+// Poznámky k vydání (Markdown z GitHubu) → bezpečné HTML. Umí jen to, co poznámky používají: nadpisy,
+// odrážky ve dvou úrovních, tučné písmo a kurzívu, `kód` a odkazy na http(s). Vstup se nejdřív celý escapuje,
+// takže cokoli jiného (včetně HTML v poznámkách) zůstane obyčejným textem.
+function mdLite(src) {
+  const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const inline = (s) => escHtml(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[\s(„“"])\*([^*\s][^*]*)\*(?=[\s).,;:!?”“]|$)/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const out = [];
+  let para = [];
+  let depth = 0;
+  const flush = () => { if (para.length) out.push(`<p>${para.join('<br>')}</p>`); para = []; };
+  const lists = (d) => { while (depth > d) { out.push('</li></ul>'); depth--; } };
+  for (const raw of String(src ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) { flush(); lists(0); continue; }
+    const h = /^(#{1,4})\s+(.*?)\s*#*$/.exec(line);
+    if (h) { flush(); lists(0); out.push(`<h${h[1].length <= 2 ? 3 : 4}>${inline(h[2])}</h${h[1].length <= 2 ? 3 : 4}>`); continue; }
+    const b = /^(\s*)[-*]\s+(.*)$/.exec(raw);
+    if (b) {
+      flush();
+      const d = Math.min(b[1].length >= 2 ? 2 : 1, depth + 1);
+      if (d > depth) { out.push('<ul><li>'); depth = d; } else { lists(d); out.push('</li><li>'); }
+      out.push(inline(b[2].trim()));
+      continue;
+    }
+    if (depth && /^\s/.test(raw)) { out.push(` ${inline(line)}`); continue; } // pokračování odrážky
+    lists(0);
+    para.push(inline(line));
+  }
+  flush();
+  lists(0);
+  return out.join('');
+}
+
+if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText, mdLite };
