@@ -11,6 +11,8 @@ const DEFAULT_SETTINGS = {
   // jazyka se knihovna neprochází – nastavuje se v UI, nebo výchozí hodnotou PRIMARY_LANGUAGE / SECOND_LANGUAGE.
   language: env.PRIMARY_LANGUAGE || '',
   secondLanguage: env.SECOND_LANGUAGE || 'en',
+  // Další dabingové jazyky (kódy oddělené čárkou, např. "es,de") – doplňují se jen přidáním zvukové stopy
+  extraLanguages: env.EXTRA_LANGUAGES || '',
   uiLanguage: env.UI_LANGUAGE || 'auto', // auto = podle primárního jazyka, když pro něj je překlad, jinak angličtina
   scannerEnabled: true,       // automaticky procházet knihovnu       // automaticky procházet knihovnu
   scanRadarr: true,
@@ -47,6 +49,9 @@ const DEFAULT_SETTINGS = {
   seedRespectIndexer: false,  // dostažený torrent smazat až po splnění požadavků indexeru na seedování (Radarr/Sonarr ← Prowlarr)
   notifyProposals: true,
   notifyDownloads: true,
+  notifyUpdates: true,        // nová verze Updaterru i do Telegramu/ntfy (ve zvonku ve webu je vždy)
+  // Kontrola nové verze (updates.js): jediný dotaz na vydání projektu na GitHubu, bez údajů o instalaci
+  updateCheck: !/^(0|false|no|off)$/i.test(env.UPDATE_CHECK || ''),
   // Slučování stop: stáhnout jen chybějící jazyk a přidat ho do stávajícího souboru
   mergeEnabled: true,
   mergeOnly: false,           // jen přidávat zvuk: nikdy nenabízet výměnu celého souboru (kvalitu videa řídí Radarr/Sonarr)
@@ -96,7 +101,7 @@ const SETTING_LIMITS = {
 };
 const SETTING_CHOICES = { autoGrab: ['off', 'target', 'any'], autoWatchNew: ['off', 'auto', 'ask'], speechModel: ['base', 'small'] };
 // Texty, které smějí být prázdné (jazyk ještě nevybraný, žádné místní trackery, staging nenastavený)
-const EMPTY_OK = new Set(['language', 'secondLanguage', 'localIndexers', 'stagingDir', 'stagingDirRadarr', 'stagingDirSonarr']);
+const EMPTY_OK = new Set(['language', 'secondLanguage', 'extraLanguages', 'localIndexers', 'stagingDir', 'stagingDirRadarr', 'stagingDirSonarr']);
 
 /**
  * Kontrola změn nastavení z webu: { values, errors }. Neznámé klíče se ignorují; když je něco špatně,

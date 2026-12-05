@@ -223,6 +223,60 @@ function renderPulse() {
   banner.hidden = !msg;
   if (banner.innerHTML !== msg) banner.innerHTML = msg;
   $('#pulse').title = t('pulse.lastSync', { ago: ago(ov.lastSync) });
+  renderUpdBtn();
+}
+
+// --- Nová verze a seznam změn (GET /api/updates, src/updates.js) -----------------------
+S.upd = null;
+function renderUpdBtn() {
+  const u = S.ov?.update;
+  const b = $('#upd-btn');
+  if (!b) return;
+  b.hidden = !u?.available;
+  if (!u?.available) return;
+  $('#upd-ver').textContent = u.latest;
+  const label = t('updates.pillTitle', { version: u.latest });
+  b.title = label;
+  b.setAttribute('aria-label', label);
+}
+
+function relHtml(r) {
+  const chip = r.newer ? `<span class="chip accent">${t('updates.chip.new')}</span>` : r.installed ? `<span class="chip ok">${t('updates.chip.installed')}</span>` : '';
+  const when = r.publishedAt ? `<time datetime="${esc(r.publishedAt)}" title="${esc(fullDate(r.publishedAt))}">${esc(new Date(ts(r.publishedAt)).toLocaleDateString(I18N.locale))}</time>` : '';
+  return `<details class="rel"${r.newer || r.installed ? ' open' : ''}>
+    <summary>${icon('chevron')}<b>${esc(r.version)}</b>${chip}<span class="spacer"></span>${when}</summary>
+    <div class="md">${mdLite(r.body) || `<p>${t('updates.noNotes')}</p>`}</div>
+    <a class="rel-link" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${t('updates.onGithub')}${icon('external')}</a>
+  </details>`;
+}
+
+function renderWhatsNew() {
+  const u = S.upd;
+  const el = $('#whatsnew-body');
+  if (!el || !u) return;
+  const cmd = 'git pull && docker compose up -d --build';
+  const head = !u.enabled
+    ? `<p class="upd-state">${icon('pause')}<span>${t('updates.off', { current: esc(u.current) })}</span></p>`
+    : u.available
+    ? `<div class="upd-box">
+        <p><b>${t('updates.availableHead', { version: esc(u.latest) })}</b> ${t('updates.youHave', { current: esc(u.current) })}</p>
+        <p>${t('updates.how')}</p>
+        <div class="copy-row"><code>${esc(cmd)}</code><button type="button" class="icon-btn sm" data-act="copy" data-text="${esc(cmd)}" title="${t('common.copy')}" aria-label="${t('common.copy')}">${icon('copy')}</button></div>
+      </div>`
+    : `<p class="upd-state ok">${icon('check')}<span>${t('updates.upToDate', { current: esc(u.current) })}</span></p>`;
+  const meta = u.enabled ? `<p class="upd-meta">${u.checkedAt ? t('updates.checked', { ago: ago(u.checkedAt) }) : t('updates.neverChecked')}${u.error ? ` · ${esc(t('updates.error', { error: u.error }))}` : ''}</p>` : '';
+  // Starší než nainstalovaná verze jsou sbalené – otevřené je jen to, co je nové, a to, co právě běží
+  const list = u.releases.length
+    ? u.releases.map(relHtml).join('')
+    : `<p class="upd-meta">${t('updates.empty')} <a href="${esc(u.repoUrl)}" target="_blank" rel="noopener noreferrer">${t('updates.allReleases')}</a></p>`;
+  el.innerHTML = head + meta + list;
+}
+
+async function openWhatsNew() {
+  const dlg = $('#whatsnew');
+  if (!dlg.open) dlg.showModal?.();
+  if (S.upd) renderWhatsNew(); else $('#whatsnew-body').innerHTML = `<p class="upd-meta">${t('updates.checking')}</p>`;
+  try { S.upd = await api('GET', 'updates'); renderWhatsNew(); } catch (e) { toast(e.message, { error: true }); }
 }
 
 // ===================================================================================
@@ -492,7 +546,7 @@ function libRow(i) {
     : i.lastSearchedAt ? `<span title="${esc(fullDate(i.lastSearchedAt))}">${ago(i.lastSearchedAt)}</span>` : '<span class="muted">–</span>';
   return `<tr data-key="${esc(i.key)}" tabindex="0">
     <td class="hide-m">${i.poster ? `<img class="thumb" loading="lazy" src="${esc(i.poster)}" alt="" onerror="this.style.visibility='hidden'">` : '<div class="thumb"></div>'}</td>
-    <td class="t-name">${esc(i.label)}${i.originalLanguage && i.originalLanguage !== LANG.secName ? `<small>${t('common.original', { lang: esc(i.originalLanguage) })}</small>` : ''}${i.want ? `<small>${wantText(i.want)}</small>` : ''}${i.codec ? `<small>${codecText(i.codec)}</small>` : ''}${i.current.truncated ? `<small class="sync-warn" title="${esc(truncTitle())}">${icon('alert')}${esc(truncText(i.current.truncated))}</small>` : ''}${i.sync?.warn ? `<small class="sync-warn" title="${esc(t('library.syncTip', { ...LP, lag: syncLagSentence(i.sync.offsetMs).toLowerCase() }))}">${icon('alert')}${esc(syncWarnText(i.sync))}</small>` : ''}<small class="show-m"><span class="status s-${i.status}">${STATUS[i.status] || i.status}</span></small></td>
+    <td class="t-name">${esc(i.label)}${i.originalLanguage && i.originalLanguage !== LANG.secName ? `<small>${t('common.original', { lang: esc(i.originalLanguage) })}</small>` : ''}${i.want ? `<small>${wantText(i.want)}</small>` : ''}${i.codec ? `<small>${codecText(i.codec)}</small>` : ''}${i.current.extraMissing?.length ? `<small>${t('library.extraMissing', { langs: i.current.extraMissing.map((x) => langLabel(x)).join(', ') })}</small>` : ''}${i.current.truncated ? `<small class="sync-warn" title="${esc(truncTitle())}">${icon('alert')}${esc(truncText(i.current.truncated))}</small>` : ''}${i.sync?.warn ? `<small class="sync-warn" title="${esc(t('library.syncTip', { ...LP, lag: syncLagSentence(i.sync.offsetMs).toLowerCase() }))}">${icon('alert')}${esc(syncWarnText(i.sync))}</small>` : ''}<small class="show-m"><span class="status s-${i.status}">${STATUS[i.status] || i.status}</span></small></td>
     <td>${tierChip(i.current.tier, i.originalLanguage)}${epsBar(i.current.tierCounts)}</td>
     <td class="hide-m"><div class="audio" title="${esc(i.current.audio)}">${esc(i.current.audio)}${i.current.audioSource === 'nazev' ? ` <span class="chip warn">${t('common.guess')}</span>` : ''}${i.current.audioSource === 'poslech' ? ` <span class="chip ok" title="${esc(t('library.tagTip', { tag: i.current.tagAudio || '?' }))}">${t('library.bySpeech')}</span>` : heard(i) ? ` <span class="heard" title="${esc(t('library.heardTip'))}">${icon('headphones')}</span>` : ''}</div></td>
     <td class="hide-m nowrap">${esc(i.current.quality)}${i.current.vcodecName && i.current.vcodecName !== '?' ? `<small class="muted">${esc(i.current.vcodecName)}</small>` : ''}</td>
@@ -767,6 +821,7 @@ function renderDrawer() {
         <dl class="kv">
           <dt>${t('common.language')}</dt><dd>${czOrig(c.tier, it.originalLanguage) ? esc(t('drawer.priOriginal', { name: ucFirst(langName(LANG.pri)) })) : TIER_LONG[c.tier]}${c.audioSource === 'nazev' ? ` <span class="chip warn">${t('drawer.nameGuess')}</span>` : c.audioSource === 'poslech' ? ` <span class="chip ok">${icon('check')}${t('common.verifiedBySpeech')}</span>` : ` <span class="muted small">${t('drawer.byTags')}</span>`}</dd>
           <dt>${t('common.audioTracks')}</dt><dd class="mono">${esc(c.audio)}</dd>
+          ${c.extraMissing?.length ? `<dt>${t('drawer.extraMissing')}</dt><dd>${c.extraMissing.map((x) => `<span class="chip warn">${esc(langLabel(x))}</span>`).join(' ')}</dd>` : ''}
           <dt>${t('common.quality')}</dt><dd>${esc(c.quality)}</dd>
           <dt>${t('codec.title')}</dt><dd>${c.vcodecName && c.vcodecName !== '?' ? esc(c.vcodecName) : `<span class="muted">${t('drawer.vcodecUnknown')}</span>`}</dd>
           ${c.truncated ? `<dt>${t('drawer.length')}</dt><dd><span class="chip warn" title="${esc(truncTitle())}">${icon('alert')}${t('drawer.truncated')}</span> ${esc(t('drawer.truncatedText', { file: c.truncated.fileMin, runtime: c.truncated.runtimeMin }))}</dd>` : ''}
@@ -1340,6 +1395,7 @@ const SETTINGS_UI = [
       { title: t('settings.lang.group.dub'), live: 'ladder', fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+        { k: 'extraLanguages', label: t('settings.field.extraLanguages.label'), help: t('settings.field.extraLanguages.help'), kind: 'list' },
       ] },
       { title: t('settings.lang.group.local'), fields: [
         { k: 'localIndexers', label: t('settings.field.localIndexers.label'), help: t('settings.field.localIndexers.help', LP), kind: 'list' },
@@ -1489,6 +1545,10 @@ const SETTINGS_UI = [
       { fields: [
         { k: 'notifyProposals', label: t('settings.field.notifyProposals.label'), need: 'notify' },
         { k: 'notifyDownloads', label: t('settings.field.notifyDownloads.label'), need: 'notify' },
+      ] },
+      { title: t('settings.updates.title'), live: 'updates', fields: [
+        { k: 'updateCheck', label: t('settings.field.updateCheck.label'), help: t('settings.field.updateCheck.help') },
+        { k: 'notifyUpdates', label: t('settings.field.notifyUpdates.label'), help: t('settings.field.notifyUpdates.help'), need: 'notify', dep: 'updateCheck' },
       ] },
     ] },
   { id: 'backups', grp: 'sys', icon: 'archive', title: t('nav.backups'), lead: t('settings.backups.lead'),
@@ -1880,6 +1940,17 @@ function settingsLive() {
         : `${icon('check')}<span>${t('settings.live.firstIdle')}</span>`,
     ].map((l) => `<p>${l}</p>`).join('') + jellyseerrHint(ov.jellyseerr);
   }
+  const upd = $('[data-live="updates"]');
+  if (upd) {
+    const u = ov.update || {};
+    const on = u.enabled && setVal('updateCheck');
+    const html = `<p>${icon(on && u.available ? 'up' : 'check')}<span>${on && u.available
+      ? t('updates.live.available', { version: `<b>${esc(u.latest)}</b>`, current: esc(u.current) })
+      : t('updates.live.current', { current: `<b>${esc(u.current || ov.version)}</b>` })}${on && u.checkedAt ? ` · ${t('updates.checked', { ago: ago(u.checkedAt) })}` : ''}</span></p>
+      ${on && u.error ? `<p>${icon('alert')}<span>${esc(t('updates.error', { error: u.error }))}</span></p>` : ''}
+      <p><button type="button" class="btn ghost sm" data-act="whatsnew">${icon('sparkles')}<span>${t('updates.title')}</span></button></p>`;
+    if (upd.dataset.html !== html) { upd.dataset.html = html; upd.innerHTML = html; } // nepřekreslovat pod rukou (fokus na tlačítku)
+  }
   const stalls = $('[data-live="stalls"]');
   if (stalls) {
     const q = ov.stalls;
@@ -2121,6 +2192,13 @@ async function act(btn, e) {
       lsSet('needLeft', S.needLeft);
       return renderActivity(false);
     }
+    case 'whatsnew': return openWhatsNew();
+    case 'updcheck': return busy(btn, async () => {
+      S.upd = await api('POST', 'updates/check');
+      renderWhatsNew();
+      await loadOverview();
+      toast(S.upd.error ? t('updates.error', { error: S.upd.error }) : S.upd.available ? t('updates.toast.available', { version: S.upd.latest }) : t('updates.toast.upToDate'), { error: Boolean(S.upd.error) });
+    }, t('updates.checking'));
     case 'gosettings': {
       S.setSec = d.sec;
       lsSet('setSec', d.sec);

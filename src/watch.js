@@ -115,7 +115,8 @@ function autoAllowed(store, item, cand) {
   const watched = watchOf(store, item)?.auto;
   // Novější formát videa stahuje sám jen hlídaná položka s automatickým upgradem, ne nastavení celé knihovny
   if (cand.kind === 'codec' && !watched) return false;
-  const target = L.wantScore(cand.tier, wantOf(store, item), item.origLang) === 3;
+  // Další dabing (extraLang) cíl nepřibližuje – režim „jen cíl“ ho sám nestahuje
+  const target = !cand.extraLang && L.wantScore(cand.tier, wantOf(store, item), item.origLang) === 3;
   const global = (st.autoGrab === 'target' && target) || st.autoGrab === 'any';
   if (!watched && !global) return false;
   const minConf = watched ? ['sure', 'likely'] : ['sure'];

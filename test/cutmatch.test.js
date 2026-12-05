@@ -136,7 +136,8 @@ test('verze k dabingu: po importu nového souboru se rovnou přidá zvuk z donor
 
   // Donor zmizel a jiný není → varování u stažení, nic se nespustí
   const d2 = { id: 'd2', itemKey: item.key, label: d.label, candidate: c };
-  ctx.radarr.searchReleases = async () => smaugReleases().filter((r) => r.guid !== 'ftu');
+  // nové připojení = vlastní paměť hledání (stejné hledání se jinak pár minut neopakuje)
+  ctx.radarr = { searchReleases: async () => smaugReleases().filter((r) => r.guid !== 'ftu') };
   await dl.chainMerge(d2);
   assert.strictEqual(grabs.length, 1);
   assert.match(d2.warning, /CZ zvuk se nepřidal: zdroj zvuku už není k mání/);

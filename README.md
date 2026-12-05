@@ -349,12 +349,43 @@ most 60 days.
 </details>
 
 <details>
+<summary><b>More than one dub language</b></summary>
+
+Settings → Languages → *More dub languages* (or `EXTRA_LANGUAGES=es,de`) lists dubs you want **in addition** to the
+main dub and the second language. For every file that lacks one of them, Updaterr picks audio donors from the same
+release search it already runs and proposes adding the track, one proposal option per language.
+
+- These languages are only ever added as extra audio tracks. They never cause a file to be replaced and they do not
+  change how releases are ranked; that is still decided by the main dub and the second language.
+- A release counts as a donor only when it names the language as audio (or Radarr/Sonarr detected it). Nothing is
+  guessed from "MULTI".
+- Only files whose languages are known from their audio tracks are considered. The library and the item detail show
+  which dubs are still missing.
+- For series, donors are season packs; sets of single-episode torrents are used for the main dub only.
+- One instance now needs one search per title for all languages. Searches for the same title are also reused for a
+  few minutes (`SEARCH_CACHE_SEC`), and the search time limit is configurable (`SEARCH_TIMEOUT_SEC`).
+</details>
+
+<details>
 <summary><b>New and classic design</b></summary>
 
 Since 1.3.1 the web UI has a new layout: settings split into sections grouped by intent, a library that opens with
 how far it is from the goal, an activity page that starts with what needs you, and one recommended action at the top
 of every item. The button with the layers icon in the header switches to the **classic design** (the UI as it was in
 1.3.0) and back. The choice is remembered per browser; data, settings and the API are the same in both.
+</details>
+
+<details>
+<summary><b>New version notice and change log</b></summary>
+
+Twice a day Updaterr asks GitHub for the list of this project's releases. When a newer one exists, its number
+appears in the header, a notification lands in the bell and (optionally) in Telegram / ntfy with a short list of
+changes. Clicking it opens **What's new**: the release notes of the new version, of the one you run and of the older
+ones, plus the command to update. After you update, the bell tells you once what changed.
+
+The request carries nothing about your library or settings. Turn it off in Settings → Notifications → *Check for new
+versions* or with `UPDATE_CHECK=false`; Updaterr then never contacts GitHub. Updating itself is always up to you:
+`git pull && docker compose up -d --build`.
 </details>
 
 ## Integrations

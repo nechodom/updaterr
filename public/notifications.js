@@ -5,7 +5,7 @@
    ========================================================================== */
 (() => {
   const NC = { list: [], unread: 0, filter: lsGet('nc.filter', 'all'), open: false, seen: null, json: '' };
-  const KIND_ICON = { proposal: 'sparkles', download: 'download', merge: 'merge', syncfix: 'refresh', backup: 'archive', langcheck: 'headphones', error: 'alert' };
+  const KIND_ICON = { proposal: 'sparkles', download: 'download', merge: 'merge', syncfix: 'refresh', backup: 'archive', langcheck: 'headphones', update: 'up', error: 'alert' };
   const FILTERS = [['all', t('common.all')], ['unread', t('notif.filter.unread')], ['problems', t('notif.filter.problems')]];
   const btn = $('#nc-btn');
   const panel = $('#nc-panel');
@@ -149,6 +149,7 @@
       if (!S.items.some((i) => i.key === l.item)) S.items = await api('GET', 'items').catch(() => S.items);
       if (S.items.some((i) => i.key === l.item)) return openDrawer(l.item);
     }
+    if (l.whatsnew) return openWhatsNew();
     if (l.tab) return showTab(l.tab);
     return undefined;
   }

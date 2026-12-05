@@ -20,6 +20,7 @@ const { TorrentCleanup } = require('./cleanup');
 const { Seeding, criteriaOf } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
+const { Updates } = require('./updates');
 const { attachJobs } = require('./jobs');
 const { send, publicCand, csrfBlocked } = require('./http');
 const { FirstGrab } = require('./firstgrab');
@@ -51,7 +52,7 @@ const store = new Store(env.DATA_DIR || path.join(__dirname, '..', 'data'));
 
 // Jazyky a jazyk textů podle nastavení (po načtení a po každém uložení nastavení)
 function applyLanguages() {
-  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage });
+  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages });
   I18N.setLocale(I18N.resolveLocale(store.settings.uiLanguage, L.primary()));
 }
 applyLanguages();
@@ -75,6 +76,7 @@ ctx.torrentCleanup = new TorrentCleanup(ctx);
 ctx.backups = new Backups(ctx);
 ctx.firstGrab = new FirstGrab(ctx);
 ctx.jellyseerr = new Jellyseerr(env);
+ctx.updates = new Updates(ctx, { quiet: READ_ONLY });
 
 attachJobs(ctx);
 ctx.versions = {};
@@ -140,6 +142,7 @@ function overview() {
   items.forEach((i) => tiers[i.current.tier]++);
   return {
     version: require('../package.json').version,
+    update: ctx.updates.summary(),
     radarr: ctx.radarr.enabled, sonarr: ctx.sonarr.enabled,
     notify: { telegram: ctx.notify.telegram, ntfy: ctx.notify.ntfy },
     qbit: ctx.qbit.enabled,
@@ -238,6 +241,11 @@ route('PUT', '/api/settings', async (req) => {
   if (pri && !LANGS.get(pri)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: pri }));
   if (sec && !LANGS.get(sec)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: sec }));
   if (pri && pri === sec) throw new Error(I18N.t('settings.err.sameLanguages'));
+  const extraBefore = store.settings.extraLanguages;
+  if ('extraLanguages' in body) {
+    const bad = L.parseLangList(body.extraLanguages).unknown;
+    if (bad.length) throw new Error(I18N.t('settings.err.unknownLanguage', { code: bad.join(', ') }));
+  }
   const firstGrabWas = [store.settings.firstGrab, store.settings.firstGrabMovies, store.settings.firstGrabSeries].join();
   const { values, errors } = validateSettings(body, store.settings, { uiLanguage: ['auto', ...I18N.LOCALES] });
   if (errors.length) throw Object.assign(new Error(I18N.t('settings.err.invalid', { errors: errors.join('; ') })), { status: 400 });
@@ -245,6 +253,18 @@ route('PUT', '/api/settings', async (req) => {
   applyLanguages();
   const langsChanged = [store.settings.language, store.settings.secondLanguage].join() !== langsBefore;
   if (langsChanged) resetForLanguages();
+  // Jiné další dabingy: znovu spočítat, co kterému souboru chybí (jinak až při příštím načtení knihovny)
+  else if (store.settings.extraLanguages !== extraBefore) {
+    for (const p of Object.values(store.s.proposals)) {
+      if (p.status !== 'pending' || ctx.inflight.has(p.id)) continue;
+      const keep = (p.candidates || []).filter((c) => !c.extraLang || L.extra().includes(c.mergeLang));
+      if (keep.length === (p.candidates || []).length) continue;
+      p.candidates = keep;
+      p.updatedAt = new Date().toISOString();
+      if (!keep.length) Object.assign(p, { status: 'expired', note: I18N.t('search.note.nothingNow') });
+    }
+    syncLibrary(ctx).catch((e) => store.log('warn', e.message));
+  }
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy
@@ -514,6 +534,9 @@ async function checkGpu(reason) {
 route('POST', '/api/gpu/check', () => checkGpu(I18N.t('search.reason.manual')));
 
 route('POST', '/api/notify/test', async () => { await ctx.notify.test(); return { ok: true }; });
+// Nové verze a seznam změn (updates.js)
+route('GET', '/api/updates', () => ctx.updates.view());
+route('POST', '/api/updates/check', async () => { await ctx.updates.check({ force: true }); return ctx.updates.view(); });
 
 // Notifikační centrum (inbox.js) – nejnovější první; u návrhů i to, jestli ještě čekají na rozhodnutí
 route('GET', '/api/notifications', () => ({
@@ -579,7 +602,7 @@ route('GET', '/api/health', () => ({ ok: true }));
 
 // V náhledu (READ_ONLY) jde měnit jen stav v data/ – nastavení, hledané jazyky, hlídání, odmítnutí návrhu
 const READ_ONLY_ALLOWED = [/^\/api\/settings$/, /^\/api\/sync$/, /^\/api\/items\/[^/]+\/(languages|codec|watch|ignore)$/, /^\/api\/proposals\/[^/]+\/reject$/,
-  /^\/api\/notifications(\/[^/]+)?$/];
+  /^\/api\/notifications(\/[^/]+)?$/, /^\/api\/updates\/check$/];
 
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -658,6 +681,10 @@ async function main() {
     store.log('info', I18N.t('server.qbitNotSet'));
   }
   server.listen(PORT, () => store.log('info', I18N.t(READ_ONLY ? 'server.listeningReadOnly' : 'server.listening', { port: PORT })));
+  // Nová verze: krátce po startu a pak každou hodinu (na GitHub jde dotaz nejvýš jednou za 12 h)
+  const updatesTick = () => ctx.updates.tick().catch((e) => store.log('warn', e.message));
+  setTimeout(updatesTick, 20_000).unref();
+  setInterval(updatesTick, 3600e3).unref();
   if (READ_ONLY) {
     await syncLibrary(ctx);
     setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), Math.max(5, store.settings.librarySyncMin) * 60e3);

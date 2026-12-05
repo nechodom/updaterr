@@ -27,6 +27,8 @@ function fileState(file, origLang) {
     tier: L.tierOf(audio, origLang),
     audio: audio.raw || '?',
     audioSource: source,
+    // Další dabingové jazyky, které soubor nemá – jen když jazyky stop známe ze souboru (z názvu se nehádá)
+    extraMissing: source === 'mediainfo' ? L.extra().filter((c) => !audio.langs.includes(c)) : [],
     quality: file?.quality?.quality?.name || '?',
     qrank: L.qualityRank(file?.quality),
     res: L.resolutionOf(file?.quality),
@@ -69,6 +71,8 @@ function seasonState(files, origLang) {
     tier: Math.min(...states.map((x) => x.tier)),
     audio: [...new Set(states.map((x) => x.audio))].join(' | '),
     audioSource: states.some((x) => x.audioSource === 'nazev') ? 'nazev' : 'mediainfo',
+    // chybí aspoň v jedné epizodě; série s epizodou, kde jazyk známe jen z názvu, se neřeší (stejně jako film)
+    extraMissing: states.some((x) => x.audioSource === 'nazev') ? [] : L.extra().filter((c) => states.some((x) => x.extraMissing.includes(c))),
     quality: [...new Set(states.map((x) => x.quality))].join(' | '),
     qrank: Math.min(...states.map((x) => x.qrank)),
     res: Math.min(...states.map((x) => x.res)),
@@ -192,4 +196,4 @@ async function refreshItem(ctx, item) {
   return { ...st, mediaInfoKnown: st.audioSource === 'mediainfo' };
 }
 
-module.exports = { syncLibrary, refreshItem, fileState, minCodec, posterOf, parseRunTime, truncationOf, TRUNCATED_RATIO };
+module.exports = { syncLibrary, refreshItem, fileState, seasonState, minCodec, posterOf, parseRunTime, truncationOf, TRUNCATED_RATIO };
