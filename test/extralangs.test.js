@@ -38,6 +38,10 @@ test('stav souboru: které další dabingy chybí – jen když jazyky známe ze
   assert.deepStrictEqual(f('cze/eng/spa/ger').extraMissing, []);
   const guessed = fileState({ mediaInfo: {}, languages: [{ name: 'Czech' }], quality: {} }, 'en');
   assert.deepStrictEqual(guessed.extraMissing, [], 'jazyk jen z názvu → nic se nedoplňuje');
+  const { seasonState } = require('../src/library');
+  const ep = (audioLanguages) => ({ id: 1, mediaInfo: audioLanguages ? { audioLanguages } : {}, languages: [{ name: 'Czech' }], quality: {} });
+  assert.deepStrictEqual(seasonState([ep('cze/eng/spa/ger'), ep('cze/eng/ger')], 'en').extraMissing, ['es'], 'chybí aspoň v jedné epizodě');
+  assert.deepStrictEqual(seasonState([ep('cze/eng'), ep(null)], 'en').extraMissing, [], 'epizoda s jazykem jen z názvu → série se neřeší');
 });
 
 test('co doplnit: napřed jazyk k cíli, pak další dabingy; hotová položka se hledá jen kvůli nim', () => {
