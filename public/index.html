@@ -65,6 +65,7 @@
     </nav>
     <div class="topbar-end">
       <div class="pulse" id="pulse" role="status" aria-live="polite"></div>
+      <button class="upd-pill" id="upd-btn" data-act="whatsnew" hidden><svg class="ic" aria-hidden="true"><use href="#i-up"/></svg><span id="upd-ver"></span></button>
       <div class="nc-wrap">
         <button class="icon-btn nc-btn" id="nc-btn" aria-label="Oznámení" title="Oznámení" data-i18n-title="notif.title" data-i18n-aria-label="notif.title" aria-expanded="false" aria-controls="nc-panel"><svg class="ic"><use href="#i-bell"/></svg><b class="nc-count" id="nc-count" hidden></b></button>
         <div class="nc-panel" id="nc-panel" role="dialog" aria-labelledby="nc-title" hidden></div>
@@ -110,6 +111,18 @@
       <div class="modal-actions">
         <button value="cancel" class="btn ghost" data-i18n="common.back">Zpět</button>
         <button value="ok" class="btn primary" id="bulk-ok" data-i18n="bulk.start">Spustit</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Nová verze a seznam změn -->
+  <dialog class="modal modal-news" id="whatsnew" aria-labelledby="whatsnew-title">
+    <form method="dialog">
+      <h2 id="whatsnew-title" data-i18n="updates.title">Co je nového</h2>
+      <div id="whatsnew-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-act="updcheck"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg><span data-i18n="updates.check">Zkontrolovat teď</span></button>
+        <button value="cancel" class="btn primary" data-i18n="common.close">Zavřít</button>
       </div>
     </form>
   </dialog>
