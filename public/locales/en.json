@@ -461,6 +461,8 @@
     "other": "Fix {count} invalid fields"
   },
   "settings.offShort": "off",
+  "library.extraMissing": "missing dubs: {langs}",
+  "drawer.extraMissing": "Missing dubs",
   "proposals.headline": "Waiting for your decision: {n}",
   "proposals.headlineSub": "{add} only add a language to a file you keep · {replace} replace the file",
   "proposals.kind.replace": "replaces file",
@@ -580,6 +582,8 @@
   "settings.field.language.help": "primary language – the one you want in all your movies and series",
   "settings.field.secondLanguage.label": "Second language",
   "settings.field.secondLanguage.help": "usually the original (English) – the ideal file has both languages",
+  "settings.field.extraLanguages.label": "More dub languages",
+  "settings.field.extraLanguages.help": "language codes separated by commas, e.g. es, de · added to the files you have as extra audio tracks from the same release search · never a reason to replace the file",
   "settings.field.uiLanguage.label": "Interface language",
   "settings.field.uiLanguage.help": "texts of the web UI, log and notifications",
   "settings.scan.title": "Library scanning",

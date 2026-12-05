@@ -1,6 +1,8 @@
 // Tenký klient pro Radarr / Sonarr v3 API.
 const LANGS = require('./languages');
 
+const SEARCH_TIMEOUT_MS = Math.max(30, Number(process.env.SEARCH_TIMEOUT_SEC) || 300) * 1000;
+
 class ArrClient {
   constructor(kind, url, apiKey) {
     this.kind = kind; // 'radarr' | 'sonarr'
@@ -44,7 +46,8 @@ class ArrClient {
   status() { return this.get('/system/status', null, { timeoutMs: 10_000 }); }
 
   // Interaktivní vyhledávání – prochází všechny indexery (Prowlarr). Může trvat i minutu+.
-  searchReleases(params) { return this.get('/release', params, { timeoutMs: 300_000 }); }
+  // S hodně indexery trvá hledání série i déle než výchozích 5 minut – SEARCH_TIMEOUT_SEC limit prodlouží.
+  searchReleases(params) { return this.get('/release', params, { timeoutMs: SEARCH_TIMEOUT_MS }); }
 
   // Stažení releasu z cache posledního hledání (cache drží ~30 min).
   grab(guid, indexerId) { return this.post('/release', { guid, indexerId }, { timeoutMs: 120_000 }); }

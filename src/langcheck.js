@@ -143,15 +143,15 @@ async function verify(ctx, item, { reason = I18N.t('langcheck.reason.verify') } 
 function prune(ctx, p, item, { note } = {}) {
   const st = ctx.store.settings;
   const cur = item.current;
-  const { neededLang } = require('./merge');
+  const { neededLangs } = require('./merge');
   const want = require('./watch').wantOf(ctx.store, item);
-  const need = neededLang(item, want);
+  const needs = neededLangs(item, want);
   const sc = (t) => L.wantScore(t, want, item.origLang);
   const wantCodec = require('./codec').wantRank(require('./watch').codecOf(ctx.store, item));
   const codecBetter = (c) => wantCodec != null && cur.vcodec != null && cur.vcodec < wantCodec && c.vcodec != null && c.vcodec >= wantCodec
     && sc(c.tier) >= sc(cur.tier) && c.res >= cur.res;
   const keep = (p.candidates || []).filter((c) => (c.kind === 'merge'
-    ? c.mergeLang === need
+    ? needs.includes(c.mergeLang)
     // Oprava useknutého souboru: stejný jazyk stačí, dokud je soubor pořád useknutý
     : (c.kind === 'repair' && cur.truncated && sc(c.tier) >= sc(cur.tier)) || sc(c.tier) > sc(cur.tier) || codecBetter(c) || (st.qualityUpgrades && c.tier === cur.tier && c.res > cur.res)));
   const removed = (p.candidates || []).length - keep.length;

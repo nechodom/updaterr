@@ -11,14 +11,25 @@ const { t } = require('./i18n');
 
 let PRI = 'cs';
 let SEC = 'en';
+// Další dabingové jazyky: doplňují se jen přidáním zvukové stopy. O výměně celého souboru a o úrovni (tier)
+// dál rozhodují jen primární a druhý jazyk.
+let EXTRA = [];
 
 // Jazyky z nastavení (volá server po načtení a po uložení nastavení). Prázdný primární = ještě nenastaveno.
-function configure({ primary, secondary } = {}) {
+function configure({ primary, secondary, extra } = {}) {
   PRI = LANGS.get(primary) ? primary : null;
   SEC = LANGS.get(secondary) && secondary !== PRI ? secondary : PRI === 'en' ? null : 'en';
+  EXTRA = parseLangList(extra).known.filter((c) => c !== PRI && c !== SEC);
 }
 const primary = () => PRI;
 const secondary = () => SEC;
+const extra = () => EXTRA;
+
+// "es, de;it" → { known: ['es', 'de', 'it'], unknown: [] } – kódy ISO 639-1 ze seznamu v nastavení (bez opakování)
+function parseLangList(v) {
+  const codes = [...new Set((Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+  return { known: codes.filter((c) => LANGS.get(c)), unknown: codes.filter((c) => !LANGS.get(c)) };
+}
 
 // Zkratka jazyka pro UI ("CZ", "EN", "DE")
 const label = (code) => LANGS.get(code)?.label || String(code || '?').toUpperCase();
@@ -183,6 +194,15 @@ function evaluateRelease(title, { origLang = 'en', arrLangs = [], localIndexer =
   return { pri, sec, langs: [...p.audio], confidence, notes, subsPri };
 }
 
+// Má release zvuk v jazyce `code`? 'sure' = jazyk je v názvu jako zvuk, 'likely' = uvádí ho jen Radarr/Sonarr,
+// null = ne (nebo jen titulky). Pro další dabingové jazyky – tam se z „MULTI“ ani z originálu nic neodhaduje.
+function releaseHasLang(title, code, arrLangs = []) {
+  const p = parseReleaseTitle(title);
+  if (p.audio.has(code)) return 'sure';
+  if (p.subs.has(code)) return null;
+  return (arrLangs || []).some((l) => LANGS.fromArrName(l?.name) === code) ? 'likely' : null;
+}
+
 function tierOf({ pri, sec }, origLang = 'en') {
   if (pri && (sec || (PRI && origLang === PRI) || !SEC)) return 3;
   if (pri) return 2;
@@ -284,6 +304,7 @@ function editionWarning(curTitle, relTitle) {
 const JUNK_RE = /\b(cam|camrip|hdcam|ts|hdts|telesync|tc|telecine|hdtc|scr|screener|dvdscr|workprint|3d|sbs|hsbs|half[\s.-]?sbs|half[\s.-]?ou)\b/i;
 
 module.exports = {
+  extra, parseLangList, releaseHasLang,
   configure, primary, secondary, label, slotCode, tierLabel, tierLabels, tierText, tierSlots,
   WANT_LANGS, normWant, wantLabel, wantScore, audioFromMediaInfo, parseReleaseTitle, evaluateRelease, tierOf, origLangOf,
   qualityRank, resolutionOf, resolutionFromTitle, JUNK_RE, normLangCode, audioVerified, editionOf, editionWarning,

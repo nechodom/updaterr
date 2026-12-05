@@ -104,7 +104,7 @@ test('useknutý soubor: náhrada celým souborem i se stejným jazykem, s varov�
 
 test('useknutý soubor: hledá se i při splněném jazyku, nikdy se nestáhne sám', () => {
   const st = { ...DEFAULT_SETTINGS, qualityUpgrades: false };
-  assert.deepStrictEqual(itemNeeds(truncItem(3), st), { lang: false, quality: false, codec: false, broken: true, any: true });
+  assert.deepStrictEqual(itemNeeds(truncItem(3), st), { lang: false, quality: false, codec: false, broken: true, extra: false, any: true });
   assert.strictEqual(itemNeeds({ ...truncItem(3), current: { ...truncItem(3).current, truncated: null } }, st).any, false);
 
   const store = mkStore({ autoGrab: 'any' });
