@@ -11,6 +11,8 @@ const DEFAULT_SETTINGS = {
   // jazyka se knihovna neprochází – nastavuje se v UI, nebo výchozí hodnotou PRIMARY_LANGUAGE / SECOND_LANGUAGE.
   language: env.PRIMARY_LANGUAGE || '',
   secondLanguage: env.SECOND_LANGUAGE || 'en',
+  // Další dabingové jazyky (kódy oddělené čárkou, např. "es,de") – doplňují se jen přidáním zvukové stopy
+  extraLanguages: env.EXTRA_LANGUAGES || '',
   uiLanguage: env.UI_LANGUAGE || 'auto', // auto = podle primárního jazyka, když pro něj je překlad, jinak angličtina
   scannerEnabled: true,       // automaticky procházet knihovnu       // automaticky procházet knihovnu
   scanRadarr: true,
@@ -96,7 +98,7 @@ const SETTING_LIMITS = {
 };
 const SETTING_CHOICES = { autoGrab: ['off', 'target', 'any'], autoWatchNew: ['off', 'auto', 'ask'], speechModel: ['base', 'small'] };
 // Texty, které smějí být prázdné (jazyk ještě nevybraný, žádné místní trackery, staging nenastavený)
-const EMPTY_OK = new Set(['language', 'secondLanguage', 'localIndexers', 'stagingDir', 'stagingDirRadarr', 'stagingDirSonarr']);
+const EMPTY_OK = new Set(['language', 'secondLanguage', 'extraLanguages', 'localIndexers', 'stagingDir', 'stagingDirRadarr', 'stagingDirSonarr']);
 
 /**
  * Kontrola změn nastavení z webu: { values, errors }. Neznámé klíče se ignorují; když je něco špatně,

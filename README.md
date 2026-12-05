@@ -349,6 +349,24 @@ most 60 days.
 </details>
 
 <details>
+<summary><b>More than one dub language</b></summary>
+
+Settings → Languages → *More dub languages* (or `EXTRA_LANGUAGES=es,de`) lists dubs you want **in addition** to the
+main dub and the second language. For every file that lacks one of them, Updaterr picks audio donors from the same
+release search it already runs and proposes adding the track, one proposal option per language.
+
+- These languages are only ever added as extra audio tracks. They never cause a file to be replaced and they do not
+  change how releases are ranked; that is still decided by the main dub and the second language.
+- A release counts as a donor only when it names the language as audio (or Radarr/Sonarr detected it). Nothing is
+  guessed from "MULTI".
+- Only files whose languages are known from their audio tracks are considered. The library and the item detail show
+  which dubs are still missing.
+- For series, donors are season packs; sets of single-episode torrents are used for the main dub only.
+- One instance now needs one search per title for all languages. Searches for the same title are also reused for a
+  few minutes (`SEARCH_CACHE_SEC`), and the search time limit is configurable (`SEARCH_TIMEOUT_SEC`).
+</details>
+
+<details>
 <summary><b>New and classic design</b></summary>
 
 Since 1.3.1 the web UI has a new layout: settings split into sections grouped by intent, a library that opens with

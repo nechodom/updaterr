@@ -36,6 +36,14 @@ function neededLang(item, want = null) {
   return slot && (!want || want.includes(slot)) ? L.slotCode(slot) : null;
 }
 
+// Všechny jazyky, které jde doplnit přidáním stopy: napřed ten, který chybí k cíli (neededLang), pak další
+// dabingové jazyky z nastavení, které soubor nemá. Další jazyky jen u souborů s jazykem ověřeným ze stop.
+function neededLangs(item, want = null) {
+  const main = neededLang(item, want);
+  const extra = L.audioVerified(item.current) ? (item.current?.extraMissing || []).filter((c) => L.extra().includes(c)) : [];
+  return [...new Set([main, ...extra].filter(Boolean))];
+}
+
 // Záloha původního souboru před importem: hardlink (dokud je originál v knihovně, nezabírá místo navíc), jinak kopie.
 // Úklid záloh podle retence: backups.js.
 // Vrací 'hardlink' | 'kopie'; když nejde ani jedno, vyhodí chybu (a pak se nesmí importovat).
@@ -328,8 +336,16 @@ function mergeCandidates(item, releases, ctx, h) {
   if (!st.mergeEnabled || !ctx.qbit?.enabled || !stagingFor(st, item.app)) return [];
   if (!L.audioVerified(item.current)) return []; // stávající jazyk musí být ověřený ze stop nebo poslechem
   if (item.current.truncated) return []; // useknutý/poškozený soubor – zvuk se k němu nepřidává, nabídne se jen náhrada
-  const need = neededLang(item, require('./watch').wantOf(ctx.store, item));
-  if (!need) return [];
+  const want = require('./watch').wantOf(ctx.store, item);
+  const main = neededLang(item, want);
+  // Jedno hledání, donoři pro každý chybějící jazyk zvlášť (jazyk k cíli napřed, pak další dabingy)
+  return neededLangs(item, want).flatMap((need) => donorsFor(item, releases, ctx, h, need, need !== main));
+}
+
+// Donoři jedné jazykové stopy. extra = další dabingový jazyk: úroveň souboru se sloučením nemění.
+function donorsFor(item, releases, ctx, h, need, extra) {
+  const st = ctx.store.settings;
+  const cur = item.current;
   const maxGB = item.app === 'radarr' ? st.mergeMaxDonorGB : st.maxEpisodeSizeGB * Math.max(1, item.current.files || 1);
   const out = [];
   for (const r of releases) {
@@ -342,8 +358,13 @@ function mergeCandidates(item, releases, ctx, h) {
     if (seeders < st.minSeeders) continue;
     if ((r.size || 0) / 1024 ** 3 > maxGB) continue;
     const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: h.isLocalIndexer(r.indexer, st) });
-    if (!lang[need === L.primary() ? 'pri' : 'sec'] || lang.confidence === 'guess') continue;
-    const dual = lang.pri && lang.sec;
+    if (extra) {
+      // Další jazyk musí release výslovně uvádět (v názvu, případně ho rozpoznal Radarr/Sonarr)
+      const has = L.releaseHasLang(r.title, need, r.languages);
+      if (!has) continue;
+      lang.confidence = has;
+    } else if (!lang[need === L.primary() ? 'pri' : 'sec'] || lang.confidence === 'guess') continue;
+    const dual = !extra && lang.pri && lang.sec;
     const otherCut = item.app === 'radarr' ? L.editionWarning(item.current.sceneName, r.title) : null;
     out.push({
       guid: r.guid,
@@ -358,9 +379,11 @@ function mergeCandidates(item, releases, ctx, h) {
       donorQuality: r.quality?.quality?.name || '?',
       res: item.current.res,
       qrank: item.current.qrank,
-      tier: 3,
-      pri: true,
-      sec: true,
+      // přidání dalšího dabingu úroveň nemění; chybějící jazyk k cíli ji zvedne na cíl
+      tier: extra ? cur.tier : 3,
+      pri: extra ? cur.tier >= 2 : true,
+      sec: extra ? cur.tier === 3 || cur.tier === 1 : true,
+      ...(extra ? { extraLang: true } : {}),
       confidence: lang.confidence,
       notes: [I18N.t('merge.note.adds', { lang: L.label(need), quality: item.current.quality }),
         ...(dual ? [I18N.t('merge.note.dualDonor', { p: L.label(L.primary()), s: L.label(L.secondary()) })] : [])],
@@ -1099,7 +1122,7 @@ class Merger {
       j.active = false;
       j.state = 'done';
       j.finishedAt = Date.now();
-      j.result = { tier: 3, audio: I18N.t('merge.result.trackPresent'), quality: j.prev.quality };
+      j.result = { tier: j.candidate?.extraLang ? j.prev.tier : 3, audio: I18N.t('merge.result.trackPresent'), quality: j.prev.quality };
       this.log(j, 'info', I18N.t('merge.alreadyContains', { lang: L.label(j.need) }));
       return;
     }
@@ -1243,7 +1266,8 @@ class Merger {
   async mergeOne(j, t, donorPath, part = null) {
     const st = this.st;
     const need = j.need;
-    const other = need === L.primary() ? L.secondary() : L.primary();
+    // Referenční stopa pro zarovnání: u primárního jazyka druhý a naopak; u dalšího dabingu nejlíp originál
+    const other = need === L.primary() ? L.secondary() : need === L.secondary() ? L.primary() : (L.secondary() || L.primary());
     assertReplaceable(t.path);
     const [tp, dp] = await Promise.all([A.probe(t.path), A.probe(donorPath)]);
     const name = path.basename(t.path);
@@ -1449,7 +1473,9 @@ class Merger {
         return this.resumeDownload(j);
       }
       j.result = { tier: cur.tier, audio: cur.audio, quality: cur.quality };
-      if (cur.tier < 3 && j.app === 'radarr') j.warning = I18N.t('merge.warn.afterImport', { app: j.app, audio: cur.audio });
+      // Další dabing úroveň nemění – u něj se hlídá jen to, jestli stopa ve výsledku opravdu je
+      const lacking = j.candidate?.extraLang ? (cur.extraMissing || []).includes(j.need) : cur.tier < 3 && j.app === 'radarr';
+      if (lacking) j.warning = I18N.t('merge.warn.afterImport', { app: j.app, audio: cur.audio });
       await this.cleanup(j, { deleteTorrent: this.st.mergeDeleteDonor });
       j.active = false;
       j.state = 'done';
@@ -1610,7 +1636,7 @@ class Merger {
 }
 
 module.exports = {
-  Merger, mergeCandidates, neededLang, parseEpisode, backupOriginal, assertReplaceable, isTransient, speechLangs, speedText, retimeNote,
+  Merger, mergeCandidates, neededLang, neededLangs, parseEpisode, backupOriginal, assertReplaceable, isTransient, speechLangs, speedText, retimeNote,
   releaseHash, badDonorOf, badDonorsAmong, indexerFailing, badDonorCode, badDonorLengthMin, failureCode, rememberBadDonor, backfillBadDonors, pruneBadDonorCandidates,
   unblockMismatchedDonors, unblockRetimableDonors, mkvAudioId,
 };

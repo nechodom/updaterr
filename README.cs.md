@@ -386,6 +386,24 @@ Uchovává se posledních 300 oznámení, nejdéle 60 dní.
 </details>
 
 <details>
+<summary><b>Víc dabingových jazyků</b></summary>
+
+Nastavení → Jazyky → *Další dabingové jazyky* (nebo `EXTRA_LANGUAGES=es,de`) vyjmenuje dabingy, které chceš **navíc**
+k hlavnímu dabingu a druhému jazyku. U každého souboru, kterému některý chybí, vybere Updaterr donory zvuku ze
+stejného hledání, které už stejně dělá, a nabídne přidání stopy – jedna možnost v návrhu na každý jazyk.
+
+- Tyhle jazyky se jen přidávají jako další zvukové stopy. Nikdy nejsou důvodem k výměně souboru a nemění řazení
+  releasů; o tom dál rozhoduje hlavní dabing a druhý jazyk.
+- Release se bere jako donor, jen když jazyk výslovně uvádí jako zvuk (nebo ho rozpoznal Radarr/Sonarr). Z „MULTI“
+  se nic neodhaduje.
+- Řeší se jen soubory, jejichž jazyky jsou známé ze zvukových stop. Knihovna i detail položky ukazují, které
+  dabingy ještě chybí.
+- U seriálů jsou donory balíky sezón; sady torrentů jednotlivých epizod se používají jen pro hlavní dabing.
+- Jedna instance tak potřebuje jedno hledání na titul pro všechny jazyky. Hledání stejného titulu se navíc pár minut
+  neopakuje (`SEARCH_CACHE_SEC`) a časový limit hledání jde nastavit (`SEARCH_TIMEOUT_SEC`).
+</details>
+
+<details>
 <summary><b>Nový a původní vzhled</b></summary>
 
 Od verze 1.3.1 má web nové rozložení: nastavení rozdělené do sekcí podle záměru, knihovnu, která začíná tím, jak

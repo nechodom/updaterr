@@ -51,7 +51,7 @@ const store = new Store(env.DATA_DIR || path.join(__dirname, '..', 'data'));
 
 // Jazyky a jazyk textů podle nastavení (po načtení a po každém uložení nastavení)
 function applyLanguages() {
-  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage });
+  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages });
   I18N.setLocale(I18N.resolveLocale(store.settings.uiLanguage, L.primary()));
 }
 applyLanguages();
@@ -238,6 +238,11 @@ route('PUT', '/api/settings', async (req) => {
   if (pri && !LANGS.get(pri)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: pri }));
   if (sec && !LANGS.get(sec)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: sec }));
   if (pri && pri === sec) throw new Error(I18N.t('settings.err.sameLanguages'));
+  const extraBefore = store.settings.extraLanguages;
+  if ('extraLanguages' in body) {
+    const bad = L.parseLangList(body.extraLanguages).unknown;
+    if (bad.length) throw new Error(I18N.t('settings.err.unknownLanguage', { code: bad.join(', ') }));
+  }
   const firstGrabWas = [store.settings.firstGrab, store.settings.firstGrabMovies, store.settings.firstGrabSeries].join();
   const { values, errors } = validateSettings(body, store.settings, { uiLanguage: ['auto', ...I18N.LOCALES] });
   if (errors.length) throw Object.assign(new Error(I18N.t('settings.err.invalid', { errors: errors.join('; ') })), { status: 400 });
@@ -245,6 +250,8 @@ route('PUT', '/api/settings', async (req) => {
   applyLanguages();
   const langsChanged = [store.settings.language, store.settings.secondLanguage].join() !== langsBefore;
   if (langsChanged) resetForLanguages();
+  // Jiné další dabingy: znovu spočítat, co kterému souboru chybí (jinak až při příštím načtení knihovny)
+  else if (store.settings.extraLanguages !== extraBefore) syncLibrary(ctx).catch((e) => store.log('warn', e.message));
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy

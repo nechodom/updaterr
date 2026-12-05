@@ -102,13 +102,15 @@ function itemNeeds(item, settings, want = null, codec = null) {
   const c = item.current || {};
   const lang = L.wantScore(c.tier, want, item.origLang) < 3;
   // lepší kvalitu, novější kodek ani náhradu useknutého souboru přidání zvuku nevyřeší
-  if (mergeOnly(settings)) return { lang, quality: false, codec: false, broken: false, any: lang };
+  // další dabingové jazyky se doplňují jen přidáním stopy – má smysl hledat, jen když je slučování zapnuté
+  const extra = Boolean(settings.mergeEnabled) && L.audioVerified(c) && (c.extraMissing || []).some((x) => L.extra().includes(x));
+  if (mergeOnly(settings)) return { lang, quality: false, codec: false, broken: false, extra, any: lang || extra };
   const quality = settings.qualityUpgrades && c.res > 0 && c.res < settings.maxResolution;
   // kodek, který MediaInfo neuvádí (null), se neřeší – nevíme, jestli je starší
   const vcodec = Boolean(codec) && c.vcodec != null && c.vcodec < C.wantRank(codec);
   // useknutý/poškozený soubor (library.js truncationOf) – hledá se náhrada, i když jazyk sedí
   const broken = Boolean(c.truncated);
-  return { lang, quality, codec: vcodec, broken, any: lang || quality || vcodec || broken };
+  return { lang, quality, codec: vcodec, broken, extra, any: lang || quality || vcodec || broken || extra };
 }
 
 // Souhrnný stav několika sérií (návrh/stahování balíku více sérií)
@@ -785,10 +787,30 @@ async function seasonFiles(ctx, item) {
   return { episodes, files: Object.fromEntries(fileList.map((f) => [f.id, f])) };
 }
 
+// Hledání releasů prochází všechny indexery a trvá i minuty. Stejné hledání krátce po sobě (webhook a hned
+// plánovaná kontrola, víc sérií čekajících na stejný výsledek) proto bere výsledek z paměti a souběžné
+// stejné hledání se nespouští podruhé. SEARCH_CACHE_SEC=0 paměť vypne.
+const SEARCH_CACHE_MS = Math.max(0, Number(process.env.SEARCH_CACHE_SEC ?? 180) || 0) * 1000;
+const searchCache = new WeakMap(); // klient Radarru/Sonarru → Map(klíč → { at, promise })
+
+function cachedSearch(client, key, run, now = Date.now()) {
+  if (!searchCache.has(client)) searchCache.set(client, new Map());
+  const cache = searchCache.get(client);
+  for (const [k, v] of cache) if (now - v.at > SEARCH_CACHE_MS) cache.delete(k);
+  const hit = cache.get(key);
+  if (hit) return hit.promise;
+  const promise = run();
+  if (SEARCH_CACHE_MS > 0) {
+    cache.set(key, { at: now, promise });
+    promise.catch(() => { if (cache.get(key)?.promise === promise) cache.delete(key); }); // chybu si nepamatovat
+  }
+  return promise;
+}
+
 async function fetchReleases(ctx, item) {
   const client = item.app === 'radarr' ? ctx.radarr : ctx.sonarr;
   const params = item.app === 'radarr' ? { movieId: item.arrId } : { seriesId: item.arrId, seasonNumber: item.season };
-  return client.searchReleases(params);
+  return cachedSearch(client, JSON.stringify(params), () => client.searchReleases(params));
 }
 
 // Ostatní série téhož seriálu, které jde nahradit balíkem (ne ty, které se právě stahují)
@@ -1049,6 +1071,7 @@ class Searcher {
 }
 
 module.exports = {
+  cachedSearch,
   Searcher, searchItem, evaluateReleases, evaluateEpisodeSet, evaluateMergeSet, fetchReleases, itemNeeds, itemLabel, seasonLabel,
   combineCurrent, rejectProposal, reopenProposal, proposalKeys, expireStaleProposals, groupKeyOf, HARD_REJECT, rejectionsOf, isLocalIndexer,
   candId, resolveCandidate, lowerRes, cutMatchCandidates, withCutMatch, basicReject, makeCandidate, rank, releaseRes, packLangs, judge, worsenedEpisodes,
