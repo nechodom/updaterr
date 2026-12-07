@@ -473,6 +473,7 @@
   "server.noArr": "Není nastaven Radarr ani Sonarr (RADARR_URL + RADARR_API_KEY / SONARR_URL + SONARR_API_KEY)",
   "server.connected": "Připojeno k {app} {version}",
   "server.unavailable": "{app} nedostupný: {error}",
+  "server.waiting": "{app} zatím neodpovídá ({error}) – čekám až {sec} s, než naběhne",
   "server.qbitConnected": "Připojeno k qBittorrentu {version} (slučování stop zapnuto)",
   "server.qbitUnavailable": "qBittorrent nedostupný – slučování stop nepůjde: {error}",
   "server.qbitNotSet": "qBittorrent není nastaven (QBIT_PASSWORD) – slučování stop je vypnuté",

@@ -454,6 +454,7 @@
   "server.noArr": "Neither Radarr nor Sonarr is configured (RADARR_URL + RADARR_API_KEY / SONARR_URL + SONARR_API_KEY)",
   "server.connected": "Connected to {app} {version}",
   "server.unavailable": "{app} unavailable: {error}",
+  "server.waiting": "{app} is not answering yet ({error}) – waiting up to {sec} s for it to start",
   "server.qbitConnected": "Connected to qBittorrent {version} (track merging enabled)",
   "server.qbitUnavailable": "qBittorrent unavailable – track merging will not work: {error}",
   "server.qbitNotSet": "qBittorrent is not configured (QBIT_PASSWORD) – track merging is disabled",

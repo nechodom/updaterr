@@ -21,6 +21,7 @@ const { Seeding, criteriaOf } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
 const { Updates } = require('./updates');
+const { connectWithWait, startupWaitMs } = require('./startup');
 const { attachJobs } = require('./jobs');
 const { send, publicCand, csrfBlocked } = require('./http');
 const { FirstGrab } = require('./firstgrab');
@@ -660,10 +661,16 @@ async function main() {
   if (!ctx.radarr.enabled && !ctx.sonarr.enabled) {
     console.error(I18N.t('server.noArr'));
   }
+  // Web naslouchá hned, ať je vidět stav (a projde kontrola zdraví), i když se ještě čeká na služby
+  server.listen(PORT, () => store.log('info', I18N.t(READ_ONLY ? 'server.listeningReadOnly' : 'server.listening', { port: PORT })));
+  // Po restartu serveru startují služby zároveň s Updaterrem: chvíli na ně počkat, chybu hlásit až potom
+  const waitMs = startupWaitMs(env);
+  const deadline = Date.now() + waitMs;
+  const waiting = (app) => (e) => store.log('info', I18N.t('server.waiting', { app, sec: Math.round(waitMs / 1000), error: e.message }));
   for (const c of [ctx.radarr, ctx.sonarr]) {
     if (!c.enabled) continue;
     try {
-      const s = await c.status();
+      const s = await connectWithWait(() => c.status(), { deadline, onWait: waiting(c.kind) });
       ctx.versions[c.kind] = s.version;
       store.log('info', I18N.t('server.connected', { app: c.kind, version: s.version }));
     } catch (e) {
@@ -672,7 +679,7 @@ async function main() {
   }
   if (ctx.qbit.enabled) {
     try {
-      ctx.versions.qbit = await ctx.qbit.version();
+      ctx.versions.qbit = await connectWithWait(() => ctx.qbit.version(), { deadline, onWait: waiting('qBittorrent') });
       store.log('info', I18N.t('server.qbitConnected', { version: ctx.versions.qbit }));
     } catch (e) {
       store.log('error', I18N.t('server.qbitUnavailable', { error: e.message }));
@@ -680,7 +687,6 @@ async function main() {
   } else {
     store.log('info', I18N.t('server.qbitNotSet'));
   }
-  server.listen(PORT, () => store.log('info', I18N.t(READ_ONLY ? 'server.listeningReadOnly' : 'server.listening', { port: PORT })));
   // Nová verze: krátce po startu a pak každou hodinu (na GitHub jde dotaz nejvýš jednou za 12 h)
   const updatesTick = () => ctx.updates.tick().catch((e) => store.log('warn', e.message));
   setTimeout(updatesTick, 20_000).unref();
