@@ -46,6 +46,8 @@ titles you watch.
   `CZ titulky`…) and tells a dub from subtitles.
 - **Adds a dub to the file you already have.** Keep your 4K English video and take only the German audio from
   another release. The sync is measured, the result is verified and the original is backed up.
+- **More than one dub.** List further languages (Spanish and German next to French, say) and Updaterr adds each
+  missing one as an extra audio track, from the one release search a title already gets.
 - **Picks the first download too.** When you add a movie or series (e.g. from Jellyseerr), Updaterr can grab the
   best-dubbed release right away instead of Radarr/Sonarr, so you don't download the same title twice.
 - **Finds dubs that are out of sync** in files you already have and fixes them without re-encoding.
@@ -54,6 +56,8 @@ titles you watch.
   the real audio tracks.
 - **Safe to try.** A read-only preview runs next to your real instance and never downloads, imports or deletes
   anything.
+- **Tells you when there is a new version.** The header and the bell show it, and the change log opens right in
+  the app. Updating stays your decision.
 - **Light on dependencies.** Plain Node.js with no npm packages, in an Alpine image. The UI is in English and
   Czech, and a new translation is one JSON file per side.
 
@@ -72,6 +76,10 @@ titles you watch.
     <td><img src="docs/screenshots/activity.png" alt="Activity"><br><b>Activity</b>: what needs you comes first, then what is running and what finished.</td>
     <td><img src="docs/screenshots/settings.png" alt="Settings"><br><b>Settings</b>: one section per screen; here what happens to torrents after an import, per indexer.</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/extra-dubs.png" alt="Item detail with a missing extra dub"><br><b>More dubs</b>: the file has Czech and English; Slovak is listed as a further dub and shown as missing.</td>
+    <td><img src="docs/screenshots/whats-new.png" alt="What's new window"><br><b>What's new</b>: a newer version in the header, its change log and the command to update.</td>
+  </tr>
 </table>
 
 <p align="center">
@@ -89,6 +97,9 @@ docker compose up -d --build
 
 Open `http://<server>:5290` (`UPDATERR_PORT`) and choose your dub language in **Settings → Languages**, or set
 `PRIMARY_LANGUAGE` / `SECOND_LANGUAGE` in `.env`. The library isn't scanned until a dub language is chosen.
+
+**Updating:** `git pull && docker compose up -d --build` in the same folder. Settings and data live in `data/` and
+are kept. Updaterr shows in its header when a newer version is out, with the list of changes.
 
 ### What goes where
 
@@ -436,6 +447,8 @@ Settings → Languages → *Interface language*. Plural forms use `Intl.PluralRu
   verified from the audio tracks.
 - Merging doesn't re-encode the video. Only an audio track that has to be retimed (different speed) is re-encoded.
 - Multi-season packs that would make some episodes worse get a warning and are never grabbed automatically.
+- Further dub languages (*More dub languages*) are only added as audio tracks, one language per merge. For series
+  their donors are season packs only.
 - If a movie's Radarr profile allows upgrades and Updaterr picks e.g. a dubbed 720p over an English 1080p, Radarr may
   later try to "upgrade" it back. Disable upgrades in the profile, or use track merging.
 

@@ -44,6 +44,8 @@ seriálů je stáhne sám. Příklady níže jsou s češtinou, platí pro jaký
   `MULTi.VFF`, `PL.Lektor`…) a pozná dabing od titulků (`CZ titulky`, `VOSTFR`, `Napisy`).
 - **Přidá dabing do souboru, který už máš.** 4K video s angličtinou zůstane, z jiného releasu se vezme jen česká
   stopa. Synchronizace se změří, výsledek ověří a originál zazálohuje.
+- **Víc dabingů najednou.** Vyjmenuj další jazyky (třeba slovenštinu vedle češtiny) a Updaterr každý chybějící
+  přidá jako další zvukovou stopu – z jednoho hledání releasů, které titul stejně dostane.
 - **Vybere i první stažení.** Když přidáš film nebo seriál (třeba z Jellyseerru), Updaterr může rovnou stáhnout
   release s nejlepším dabingem místo Radarru/Sonarru – stejný titul se nestahuje dvakrát.
 - **Najde posunutý dabing** v souborech, které už oba jazyky mají, a opraví ho bez překódování.
@@ -51,6 +53,8 @@ seriálů je stáhne sám. Příklady níže jsou s češtinou, platí pro jaký
   („není upgrade“, nevyparsovaný název), vynutí. Po importu ověří jazyk podle skutečných stop.
 - **Dá se bezpečně vyzkoušet.** Náhled jen pro čtení běží vedle ostré instance a nic nestahuje, neimportuje
   ani nemaže.
+- **Řekne, že vyšla nová verze.** Ukáže ji v záhlaví a ve zvonku, seznam změn se otevře přímo v aplikaci.
+  Aktualizace zůstává na tobě.
 - **Nenáročný.** Čistý Node.js bez npm balíčků v Alpine obrazu. Rozhraní je česky a anglicky, nový překlad je
   jeden JSON soubor na každé straně.
 
@@ -69,6 +73,10 @@ seriálů je stáhne sám. Příklady níže jsou s češtinou, platí pro jaký
     <td><img src="docs/screenshots/activity.png" alt="Aktivita"><br><b>Aktivita</b>: nejdřív to, co čeká na tebe, pak co běží a co je hotovo.</td>
     <td><img src="docs/screenshots/settings.png" alt="Nastavení"><br><b>Nastavení</b>: jedna sekce na obrazovku; tady co se stane s torrenty po importu, podle indexeru.</td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/extra-dubs.png" alt="Detail položky s chybějícím dalším dabingem"><br><b>Víc dabingů</b>: soubor má češtinu a angličtinu; slovenština je nastavená jako další dabing a chybí.</td>
+    <td><img src="docs/screenshots/whats-new.png" alt="Okno Co je nového"><br><b>Co je nového</b>: novější verze v záhlaví, seznam změn a příkaz k aktualizaci.</td>
+  </tr>
 </table>
 
 <p align="center">
@@ -86,6 +94,9 @@ docker compose up -d --build
 
 Otevři `http://<server>:5290` (port `UPDATERR_PORT`) a v **Nastavení → Jazyky** vyber jazyk dabingu (nebo ho nastav
 v `.env`: `PRIMARY_LANGUAGE=cs`, `SECOND_LANGUAGE=en`). Dokud není vybraný, knihovna se neprochází.
+
+**Aktualizace:** `git pull && docker compose up -d --build` ve stejné složce. Nastavení a data jsou v `data/`
+a zůstanou. Že vyšla novější verze, ukáže Updaterr v záhlaví i se seznamem změn.
 
 ### Co kam patří
 
@@ -475,6 +486,8 @@ a přeložit; pak se objeví v Nastavení → Jazyky → *Jazyk rozhraní*.
   (i když často obsahuje i EN). Po stažení se to vždy ověří ze zvukových stop.
 - Slučování nepřekódovává obraz. Překóduje se jen zvuková stopa, kterou je potřeba přepočítat (jiná rychlost).
 - Balík více sérií, který by některé epizody zhoršil, dostane varování a nikdy se nestáhne automaticky.
+- Další jazyky dabingu (*Další dabingové jazyky*) se jen přidávají jako zvukové stopy, jedno sloučení přidá jeden
+  jazyk. U seriálů jsou jejich donory jen balíky celých sérií.
 - Pokud má film v Radarru profil s upgrady a Updaterr do něj dá třeba CZ 720p místo EN 1080p, Radarr se ho
   může později pokusit „upgradovat“ zpátky. Pomůže vypnout upgrady v profilu, nebo použít slučování stop.
 
