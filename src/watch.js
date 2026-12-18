@@ -110,6 +110,8 @@ function autoAllowed(store, item, cand) {
   if (!cand || cand.set) return false;
   // Výměna za jinou verzi filmu kvůli dabingu (search.js cutMatchCandidates) – přijdeš o stávající střih
   if (cand.kind === 'cutmatch') return false;
+  // Alternativní stopa v jazyce, který soubor už má: který překlad chce, vybírá vždy člověk
+  if (cand.altAudio) return false;
   // Useknutý/poškozený soubor v knihovně (library.js truncationOf) – náhradu vždy jen po schválení
   if (item?.current?.truncated) return false;
   const watched = watchOf(store, item)?.auto;

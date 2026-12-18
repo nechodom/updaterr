@@ -277,6 +277,17 @@ function resolutionFromTitle(title) {
 // Jazyk stávajícího souboru je ověřený: ze značek stop (MediaInfo) nebo poslechem; 'nazev' = jen odhad z názvu
 const audioVerified = (cur) => cur?.audioSource === 'mediainfo' || cur?.audioSource === 'poslech';
 
+// Druh překladu, jak ho uvádí název releasu (hlavně ruské a ukrajinské trackery): dabing, vícehlasý,
+// dvouhlasý, autorský nebo jednohlasý překlad. Jen to, co v názvu opravdu je – nic se neodhaduje.
+const VOICE_TYPES = [
+  ['dub', /(?<![\p{L}\p{N}])(dub|dubbed|dublyazh|дубляж|дублированн?ый|дубльований)(?![\p{L}\p{N}])/iu],
+  ['mvo', /(?<![\p{L}\p{N}])(mvo|многоголос\p{L}*|багатоголос\p{L}*)(?![\p{L}\p{N}])/iu],
+  ['dvo', /(?<![\p{L}\p{N}])(dvo|двухголос\p{L}*|двоголос\p{L}*)(?![\p{L}\p{N}])/iu],
+  ['avo', /(?<![\p{L}\p{N}])(avo|авторск\p{L}*|авторськ\p{L}*)(?![\p{L}\p{N}])/iu],
+  ['vo', /(?<![\p{L}\p{N}])(vo|svo|одноголос\p{L}*)(?![\p{L}\p{N}])/iu],
+];
+const voiceTypes = (title) => VOICE_TYPES.filter(([, re]) => re.test(String(title || ''))).map(([k]) => k);
+
 // Verze (střih) filmu podle názvu: Extended, Director's Cut… Bez značky = běžná (kino) verze.
 // Délku filmu z názvu nepoznáme – je to jen odhad, potvrdí ho až porovnání délky při slučování.
 // Vedle anglických značek i místní zápisy (prodloužená/rozšířená/režisérská/nesestříhaná verze).
@@ -307,5 +318,5 @@ module.exports = {
   extra, parseLangList, releaseHasLang,
   configure, primary, secondary, label, slotCode, tierLabel, tierLabels, tierText, tierSlots,
   WANT_LANGS, normWant, wantLabel, wantScore, audioFromMediaInfo, parseReleaseTitle, evaluateRelease, tierOf, origLangOf,
-  qualityRank, resolutionOf, resolutionFromTitle, JUNK_RE, normLangCode, audioVerified, editionOf, editionWarning,
+  qualityRank, resolutionOf, resolutionFromTitle, JUNK_RE, normLangCode, audioVerified, voiceTypes, editionOf, editionWarning,
 };

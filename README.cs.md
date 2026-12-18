@@ -415,6 +415,23 @@ stejného hledání, které už stejně dělá, a nabídne přidání stopy – 
 </details>
 
 <details>
+<summary><b>Alternativní zvuk v jazyce, který soubor už má</b></summary>
+
+Soubor může tvůj jazyk mít, a přesto ne tu stopu, kterou chceš: jednohlasý překlad tam, kde existuje vícehlasý
+nebo plný dabing. Otevři položku a v části *Alternativní zvuk* klikni na jazyk. Updaterr hledá znovu a do Návrhů dá
+až šest releasů, které ten jazyk mají, jako *Přidat další … stopu*.
+
+- Stopa se přidá vedle stávajících. Obraz zůstane, žádná stopa se neodebírá a výchozí stopa se nemění. Nová stopa
+  si nechá název z donoru, ve kterém obvykle je, o jaký překlad jde.
+- Když název releasu uvádí druh překladu (Dub, MVO, DVO, AVO, VO), možnost ho ukáže. Když název nic neříká, nic se
+  nedomýšlí – release si před schválením zkontroluj.
+- Samo se nestahuje nic, v žádném režimu automatického stahování; donora vybíráš vždy ty.
+- Přání platí pro jednu položku a skončí přidáním stopy, nebo dalším kliknutím na jazyk.
+- Potřebuje zapnuté slučování stop (Nastavení → *Slučování stop*) a funguje pro jazyky známé ze zvukových stop souboru. U seriálů jsou donory
+  balíky celých sérií.
+</details>
+
+<details>
 <summary><b>Nový a původní vzhled</b></summary>
 
 Od verze 1.3.1 má web nové rozložení: nastavení rozdělené do sekcí podle záměru, knihovnu, která začíná tím, jak

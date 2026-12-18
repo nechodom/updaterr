@@ -151,6 +151,14 @@
   "proposals.reject": "Not interested",
   "proposals.detail": "Details",
   "kind.merge": "Add {lang} audio",
+  "kind.mergeAlt": "Add another {lang} track",
+  "drawer.altAudio": "Alternative audio",
+  "drawer.altAudioHelp": "Pick a language the file already has to look for another track in it, for example dubbing instead of a single-voice translation. Donors show up in Proposals; the video and the existing tracks stay.",
+  "drawer.altAudioOn": "Looking for another track in the marked language. Donors show up in Proposals and nothing is added until you approve one. Click the language again to stop.",
+  "drawer.altAudioFind": "Look for another {lang} track",
+  "drawer.altAudioStop": "Stop looking for another {lang} track",
+  "toast.altAudioOn": "Searching for another {lang} track – donors will show up in Proposals",
+  "toast.altAudioOff": "No longer looking for another {lang} track",
   "kind.set": {
     "one": "Set – {count} torrent",
     "other": "Set – {count} torrents"

@@ -284,7 +284,7 @@ async function openWhatsNew() {
 // ===================================================================================
 function kindBadge(c) {
   const setChip = c.set ? `<span class="chip">${icon('layers')}${t('kind.set', { count: c.parts?.length || 1 })}</span>` : '';
-  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t('kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
+  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t(c.altAudio ? 'kind.mergeAlt' : 'kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
   if (c.set) return setChip;
   if (c.seasons?.length > 1) return `<span class="chip">${icon('layers')}${t('kind.pack', { from: c.seasons[0], to: c.seasons[c.seasons.length - 1] })}</span>`;
   if (c.kind === 'codec') return `<span class="chip">${icon('zap')}${t('kind.codec')}</span>`;
@@ -846,6 +846,13 @@ function renderDrawer() {
         </div>
         <p class="muted small" style="margin:8px 0 0">${esc(WANT_OPTS.find(([v]) => v === (it.want?.join(',') || 'pri,sec'))[2])}.${it.app === 'sonarr' ? ` ${t('drawer.wantSeries')}` : ''}</p>
       </div>
+      ${it.current?.langs?.length ? `<div class="d-sec">
+        <h4>${t('drawer.altAudio')}</h4>
+        <div class="alt-langs" role="group" aria-label="${t('drawer.altAudio')}">
+          ${it.current.langs.map((l) => `<button class="btn ghost sm" data-act="daltaudio" data-key="${esc(it.key)}" data-lang="${esc(l)}" aria-pressed="${(it.altAudio || []).includes(l)}" title="${esc(t((it.altAudio || []).includes(l) ? 'drawer.altAudioStop' : 'drawer.altAudioFind', { lang: langLabel(l) }))}">${icon((it.altAudio || []).includes(l) ? 'check' : 'search')}<span>${esc(langLabel(l))}</span></button>`).join('')}
+        </div>
+        <p class="muted small" style="margin:8px 0 0">${t(it.altAudio?.length ? 'drawer.altAudioOn' : 'drawer.altAudioHelp')}</p>
+      </div>` : ''}
       <div class="d-sec">
         <h4>${t('codec.title')}</h4>
         <div class="segmented" role="group" aria-label="${t('codec.wanted')}">
@@ -2124,6 +2131,14 @@ async function act(btn, e) {
       return busy(btn, async () => {
         const r = await api('POST', `items/${encodeURIComponent(d.key)}/languages`, { langs: d.langs.split(',') });
         toast(r.want ? `${t('toast.wantOnly', { langs: wantLabel(r.want) })}${r.app === 'sonarr' ? ` ${t('common.wholeSeries')}` : ''}` : t('toast.wantDefault', LP));
+        await refreshAll();
+      });
+    }
+    case 'daltaudio': {
+      const on = btn.getAttribute('aria-pressed') !== 'true';
+      return busy(btn, async () => {
+        await api('POST', `items/${encodeURIComponent(d.key)}/altaudio`, { lang: d.lang, enabled: on });
+        toast(t(on ? 'toast.altAudioOn' : 'toast.altAudioOff', { lang: langLabel(d.lang) }));
         await refreshAll();
       });
     }

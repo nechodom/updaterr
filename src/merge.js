@@ -41,7 +41,14 @@ function neededLang(item, want = null) {
 function neededLangs(item, want = null) {
   const main = neededLang(item, want);
   const extra = L.audioVerified(item.current) ? (item.current?.extraMissing || []).filter((c) => L.extra().includes(c)) : [];
-  return [...new Set([main, ...extra].filter(Boolean))];
+  return [...new Set([main, ...extra, ...altLangs(item)].filter(Boolean))];
+}
+
+// Alternativní stopy (item.altAudio, nastavuje se ručně v detailu položky): jazyk, který soubor už má, a přesto
+// se k němu hledá další stopa – jiný překlad, dabing místo jednohlasého překladu. Jen u ověřených jazyků.
+function altLangs(item) {
+  const cur = item.current;
+  return L.audioVerified(cur) ? (item.altAudio || []).filter((c) => (cur?.langs || []).includes(c)) : [];
 }
 
 // Záloha původního souboru před importem: hardlink (dokud je originál v knihovně, nezabírá místo navíc), jinak kopie.
@@ -331,6 +338,13 @@ function parseEpisode(name) {
  * Kandidáti na sloučení z výsledků hledání. Volá se z evaluateReleases (search.js);
  * pomocné funkce dostává parametrem, ať nevzniká kruhová závislost.
  */
+// Zrušit přání alternativní stopy pro jazyk (po sloučení nebo ručně)
+function clearAlt(item, code) {
+  const left = (item.altAudio || []).filter((c) => c !== code);
+  if (left.length) item.altAudio = left;
+  else delete item.altAudio;
+}
+
 function mergeCandidates(item, releases, ctx, h) {
   const st = ctx.store.settings;
   if (!st.mergeEnabled || !ctx.qbit?.enabled || !stagingFor(st, item.app)) return [];
@@ -339,11 +353,13 @@ function mergeCandidates(item, releases, ctx, h) {
   const want = require('./watch').wantOf(ctx.store, item);
   const main = neededLang(item, want);
   // Jedno hledání, donoři pro každý chybějící jazyk zvlášť (jazyk k cíli napřed, pak další dabingy)
-  return neededLangs(item, want).flatMap((need) => donorsFor(item, releases, ctx, h, need, need !== main));
+  const alt = altLangs(item);
+  return neededLangs(item, want).flatMap((need) => donorsFor(item, releases, ctx, h, need, need !== main, need !== main && alt.includes(need)));
 }
 
 // Donoři jedné jazykové stopy. extra = další dabingový jazyk: úroveň souboru se sloučením nemění.
-function donorsFor(item, releases, ctx, h, need, extra) {
+// alt = alternativní stopa v jazyce, který soubor už má: nabídne se víc donorů (vybírá člověk podle překladu).
+function donorsFor(item, releases, ctx, h, need, extra, alt = false) {
   const st = ctx.store.settings;
   const cur = item.current;
   const maxGB = item.app === 'radarr' ? st.mergeMaxDonorGB : st.maxEpisodeSizeGB * Math.max(1, item.current.files || 1);
@@ -357,6 +373,8 @@ function donorsFor(item, releases, ctx, h, need, extra) {
     const seeders = Number(r.seeders) || 0;
     if (seeders < st.minSeeders) continue;
     if ((r.size || 0) / 1024 ** 3 > maxGB) continue;
+    // Release, ze kterého soubor v knihovně pochází, by přidal tutéž stopu podruhé
+    if (alt && cur.sceneName && normTitle(cur.sceneName) === normTitle(r.title)) continue;
     const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: h.isLocalIndexer(r.indexer, st) });
     if (extra) {
       // Další jazyk musí release výslovně uvádět (v názvu, případně ho rozpoznal Radarr/Sonarr)
@@ -384,9 +402,13 @@ function donorsFor(item, releases, ctx, h, need, extra) {
       pri: extra ? cur.tier >= 2 : true,
       sec: extra ? cur.tier === 3 || cur.tier === 1 : true,
       ...(extra ? { extraLang: true } : {}),
+      ...(alt ? { altAudio: true, voice: L.voiceTypes(r.title) } : {}),
       confidence: lang.confidence,
-      notes: [I18N.t('merge.note.adds', { lang: L.label(need), quality: item.current.quality }),
-        ...(dual ? [I18N.t('merge.note.dualDonor', { p: L.label(L.primary()), s: L.label(L.secondary()) })] : [])],
+      notes: alt
+        ? [I18N.t('merge.note.addsAlt', { lang: L.label(need), quality: item.current.quality }),
+          ...(L.voiceTypes(r.title).length ? [I18N.t('merge.note.voice', { types: L.voiceTypes(r.title).map((v) => I18N.t(`merge.voice.${v}`)).join(', ') })] : [])]
+        : [I18N.t('merge.note.adds', { lang: L.label(need), quality: item.current.quality }),
+          ...(dual ? [I18N.t('merge.note.dualDonor', { p: L.label(L.primary()), s: L.label(L.secondary()) })] : [])],
       kind: 'merge',
       mergeLang: need,
       dualDonor: dual,
@@ -410,7 +432,7 @@ function donorsFor(item, releases, ctx, h, need, extra) {
       Number(b.dualDonor) - Number(a.dualDonor) || seeds(b) - seeds(a) || a.size - b.size
     : (a, b) => cut(a, b) || Number(b.dualDonor) - Number(a.dualDonor) || conf[b.confidence] - conf[a.confidence] ||
       seeds(b) - seeds(a) || a.size - b.size);
-  const top = out.slice(0, 2);
+  const top = out.slice(0, alt ? 6 : 2);
   // Nejmenší vhodný donor nabídnout vždy, i když v pořadí vypadl (když je znatelně menší než ostatní nabízené)
   const smallest = out.reduce((a, b) => (b.size < a.size ? b : a), out[0]);
   if (out.length > 1 && top.every((c) => c === smallest || smallest.size < c.size * 0.9)) {
@@ -538,7 +560,7 @@ class Merger {
 
     // Epizody zjistit předem – kdyby to selhalo až po přidání torrentu, zůstal by v qBittorrentu sirotek
     const episodeNumbers = item.app === 'sonarr'
-      ? (await this.targets({ itemKey: item.key, app: item.app, arrId: item.arrId, season: item.season, need: cand.mergeLang })).flatMap((t) => t.episodeNumbers)
+      ? (await this.targets({ itemKey: item.key, app: item.app, arrId: item.arrId, season: item.season, need: cand.mergeLang, alt: Boolean(cand.altAudio) })).flatMap((t) => t.episodeNumbers)
       : null;
     const id = newId();
     const dir = path.join(staging, id);
@@ -557,6 +579,7 @@ class Merger {
       id, type: 'merge',
       itemKey: item.key, proposalId, label: p.label, app: item.app, arrId: item.arrId, season: item.season,
       title: cand.title, guid: cand.guid, candidate: cand, need: cand.mergeLang, dir,
+      ...(cand.altAudio ? { alt: true } : {}), // alternativní stopa: jazyk v souboru už je, přidává se další
       prev: { tier: item.current.tier, audio: item.current.audio, quality: item.current.quality },
       prevFileIds: item.current.fileIds,
       episodeNumbers,
@@ -729,7 +752,8 @@ class Merger {
     const need = j.need;
     // Ověřeno poslechem → značkám v MediaInfo nevěřit (můžou lhát); jestli stopa chybí, rozhodne mergeOne podle poslechu
     const heard = this.ctx.store.s.items[j.itemKey]?.current?.audioSource === 'poslech';
-    const has = (f) => !heard && L.audioFromMediaInfo(f.mediaInfo?.audioLanguages).langs.includes(need);
+    // Alternativní stopa (j.alt) se přidává právě do souborů, které jazyk už mají
+    const has = (f) => !j.alt && !heard && L.audioFromMediaInfo(f.mediaInfo?.audioLanguages).langs.includes(need);
     if (j.app === 'radarr') {
       const m = await this.ctx.radarr.get(`/movie/${j.arrId}`);
       const f = m.movieFile;
@@ -1281,7 +1305,7 @@ class Merger {
       relabel.push({ audioIndex: a.audioIndex, lang: l, was: a.from === 'tag' ? a.lang : null });
       return { ...a, lang: l, from: 'poslech' };
     });
-    if (tp.audio.some((a) => a.lang === need)) return { skipped: true, target: name, reason: I18N.t('merge.hasTrack') };
+    if (!j.alt && tp.audio.some((a) => a.lang === need)) return { skipped: true, target: name, reason: I18N.t('merge.hasTrack') };
 
     // Jazyk podle skutečných zvukových stop donoru
     let track = dp.audio.find((a) => a.lang === need && a.from === 'tag') || dp.audio.find((a) => a.lang === need);
@@ -1317,7 +1341,7 @@ class Merger {
       fs.mkdirSync(outDir, { recursive: true });
       const out = path.join(outDir, name.replace(/\.[^.]+$/, '') + '.mkv');
       try {
-        const res = await this.mkvMerge(j, { t, tp, tagged, donorPath: found.src.p.file, track: found.src.track, ref, relabel, sync, out, name, need, via, direct, notes });
+        const res = await this.mkvMerge(j, { t, tp, tagged, donorPath: found.src.p.file, track: found.src.track, ref, relabel, sync, out, name, need, via, direct, notes, donorTitle: track.title });
         return speed === 1 ? res : { ...res, retimed: { speed, fromFps: fps.donor, toFps: fps.target, pitch: found.pitch?.raised ? 'restore' : 'keep', codec: found.src.codec } };
       } catch (e) {
         fs.rmSync(out, { force: true }); // nepovedený výstup nenechávat v out/ (import by ho počítal, zabírá místo)
@@ -1403,7 +1427,7 @@ class Merger {
   }
 
   // mkvmerge a kontrola výsledku (mergeOne)
-  async mkvMerge(j, { t, tp, tagged, donorPath, track, ref, relabel, sync, out, name, need, via, direct, notes }) {
+  async mkvMerge(j, { t, tp, tagged, donorPath, track, ref, relabel, sync, out, name, need, via, direct, notes, donorTitle = '' }) {
     const st = this.st;
     const T = (p, a) => ({ file: p.file, duration: p.duration, startTime: p.startTime, stream: a.index });
     const [tj, dj] = await Promise.all([A.run('mkvmerge', ['-J', t.path]), A.run('mkvmerge', ['-J', donorPath])]).then((x) => x.map(JSON.parse));
@@ -1413,7 +1437,10 @@ class Merger {
     const refTid = mkvAudioId(tj, ref);
     const refPos = refTid == null ? ref.audioIndex : tAudio.findIndex((x) => x.id === refTid);
     if (dTid == null) throw new Error(I18N.t('merge.mkvNoDonorTrack'));
-    const makeDefault = need === L.primary() && st.mergePrimaryDefault;
+    // Alternativní stopa nikdy nebere stávající stopě výchozí příznak a nechává si název z donoru
+    // (bývá v něm, o jaký překlad jde) – jinak by šly dvě stopy téhož jazyka těžko rozeznat
+    const makeDefault = !j.alt && need === L.primary() && st.mergePrimaryDefault;
+    const keptName = j.alt ? String(donorTitle || '').replace(/\s+/g, ' ').trim().slice(0, 80) : '';
     const args = ['-o', out, '--enable-legacy-font-mime-types']; // jinak font/ttf, který ffmpeg nepozná
     if (makeDefault) for (const a of tAudio) args.push('--default-track-flag', `${a.id}:0`);
     for (const r of relabel) {
@@ -1426,7 +1453,7 @@ class Merger {
       '--audio-tracks', String(dTid),
       '--sync', `${dTid}:${sync.offsetMs}`,
       '--language', `${dTid}:${LANGS.tagOf(need)}`,
-      '--track-name', `${dTid}:${trackName(need)}${st.mergeCredit ? ' (By: Updaterr)' : ''}`,
+      '--track-name', `${dTid}:${keptName || trackName(need)}${st.mergeCredit ? ' (By: Updaterr)' : ''}`,
       '--default-track-flag', `${dTid}:${makeDefault ? 1 : 0}`,
       donorPath);
     await A.run('mkvmerge', args, { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
@@ -1436,9 +1463,11 @@ class Merger {
     if (!op.video) throw new Error(I18N.t('merge.resultNoVideo'));
     // Kratší výsledek = něco se ztratilo. Delší je v pořádku (donor má třeba delší titulky na konci).
     if (op.duration < tp.duration - 2) throw new Error(I18N.t('merge.resultShorter', { out: op.duration.toFixed(0), orig: tp.duration.toFixed(0) }));
-    const oNew = op.audio.find((a) => a.lang === need);
+    // Nová stopa je ve výsledku poslední; u alternativní stopy jich v tom jazyce musí být víc než předtím
+    const inLang = op.audio.filter((a) => a.lang === need);
+    const oNew = inLang[inLang.length - 1];
     const oRef = op.audio[refPos];
-    if (!oNew || !oRef) throw new Error(I18N.t('merge.resultNoTrack'));
+    if (!oNew || !oRef || (j.alt && inLang.length <= tp.audio.filter((a) => a.lang === need).length)) throw new Error(I18N.t('merge.resultNoTrack'));
     // Ověřit v místech, kde měření před sloučením vyšlo spolehlivě (jinak tiché scény shodí i dobrý výsledek)
     const verify = await A.checkSync(T(op, oRef), T(op, oNew), A.verifyOpts(sync, { maxOffsetSec: 5, anchors: 6, minValid: 4 }));
     if (!verify.ok || Math.abs(verify.offsetMs) > 80) {
@@ -1474,7 +1503,9 @@ class Merger {
       }
       j.result = { tier: cur.tier, audio: cur.audio, quality: cur.quality };
       // Další dabing úroveň nemění – u něj se hlídá jen to, jestli stopa ve výsledku opravdu je
-      const lacking = j.candidate?.extraLang ? (cur.extraMissing || []).includes(j.need) : cur.tier < 3 && j.app === 'radarr';
+      // Alternativní stopa: výsledek ověřilo už sloučení (počet stop v jazyce), z přehledu Radarru/Sonarru to poznat nejde
+      const lacking = j.alt ? false : j.candidate?.extraLang ? (cur.extraMissing || []).includes(j.need) : cur.tier < 3 && j.app === 'radarr';
+      if (j.alt) clearAlt(item, j.need); // přání je splněné – dál se pro ten jazyk nehledá
       if (lacking) j.warning = I18N.t('merge.warn.afterImport', { app: j.app, audio: cur.audio });
       await this.cleanup(j, { deleteTorrent: this.st.mergeDeleteDonor });
       j.active = false;
@@ -1636,7 +1667,7 @@ class Merger {
 }
 
 module.exports = {
-  Merger, mergeCandidates, neededLang, neededLangs, parseEpisode, backupOriginal, assertReplaceable, isTransient, speechLangs, speedText, retimeNote,
+  Merger, mergeCandidates, neededLang, neededLangs, altLangs, clearAlt, parseEpisode, backupOriginal, assertReplaceable, isTransient, speechLangs, speedText, retimeNote,
   releaseHash, badDonorOf, badDonorsAmong, indexerFailing, badDonorCode, badDonorLengthMin, failureCode, rememberBadDonor, backfillBadDonors, pruneBadDonorCandidates,
   unblockMismatchedDonors, unblockRetimableDonors, mkvAudioId,
 };

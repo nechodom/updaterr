@@ -4,11 +4,11 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ArrClient } = require('./arr');
-const { Store, DEFAULT_SETTINGS, validateSettings } = require('./store');
+const { Store, DEFAULT_SETTINGS, validateSettings, stagingFor } = require('./store');
 const { syncLibrary } = require('./library');
 const { Searcher, itemNeeds, itemLabel, rejectProposal, proposalKeys, candId } = require('./search');
 const { Downloads } = require('./downloads');
-const { Merger } = require('./merge');
+const { Merger, clearAlt } = require('./merge');
 const { DubSync, syncable, langFixable } = require('./dubsync');
 const { Backups } = require('./backups');
 const LC = require('./langcheck');
@@ -126,7 +126,7 @@ function itemView(it) {
     originalLanguage: it.originalLanguage, origLang: it.origLang, monitored: it.monitored,
     current: { ...it.current, fileIds: undefined }, needs, status,
     lastSearchedAt: it.lastSearchedAt, lastResult: it.lastResult, ignoredUntil: it.ignoredUntil,
-    proposalId: proposal?.id || null, downloadId: dl?.id || null, watch: W.watchOf(store, it), want, codec,
+    proposalId: proposal?.id || null, downloadId: dl?.id || null, watch: W.watchOf(store, it), want, codec, altAudio: it.altAudio || [],
     sync: ctx.dubsync.summary(it), syncable: syncable(it), syncQueued: ctx.dubsync.queued(it.key),
     langFixable: langFixable(it),
     langCheck: it.langCheck ? { ...it.langCheck, fileIds: undefined } : null, langChecking: ctx.langChecker.current === it.key,
@@ -258,7 +258,7 @@ route('PUT', '/api/settings', async (req) => {
   else if (store.settings.extraLanguages !== extraBefore) {
     for (const p of Object.values(store.s.proposals)) {
       if (p.status !== 'pending' || ctx.inflight.has(p.id)) continue;
-      const keep = (p.candidates || []).filter((c) => !c.extraLang || L.extra().includes(c.mergeLang));
+      const keep = (p.candidates || []).filter((c) => !c.extraLang || c.altAudio || L.extra().includes(c.mergeLang));
       if (keep.length === (p.candidates || []).length) continue;
       p.candidates = keep;
       p.updatedAt = new Date().toISOString();
@@ -353,6 +353,42 @@ route('POST', '/api/items/:key/languages', async (req, { params }) => {
   for (const x of affected) x.lastSearchedAt = null;
   store.save();
   store.log('info', I18N.t(want ? 'server.wantLangs' : 'server.wantLangsDefault', { what: it.app === 'sonarr' ? it.title : itemLabel(it), langs: L.wantLabel(want) }));
+  return itemView(it);
+});
+
+// Alternativní zvuková stopa: { lang, enabled }. Jazyk, který soubor už má – hledá se k němu další stopa
+// (jiný překlad, dabing místo jednohlasého překladu). Nalezené donory jdou do Návrhů; přidává se jen po schválení.
+route('POST', '/api/items/:key/altaudio', async (req, { params }) => {
+  const it = store.s.items[params.key];
+  if (!it) throw Object.assign(new Error(I18N.t('err.itemNotFound')), { status: 404 });
+  const body = await readBody(req);
+  const code = String(body.lang || '').toLowerCase();
+  const enabled = body.enabled !== false;
+  if (!LANGS.get(code)) throw new Error(I18N.t('server.err.altLang'));
+  const st = store.settings;
+  if (enabled) {
+    if (!st.mergeEnabled) throw new Error(I18N.t('server.err.altNeedsMerge'));
+    if (!ctx.qbit.enabled) throw new Error(I18N.t('err.mergeNeedsQbit'));
+    if (!stagingFor(st, it.app)) throw new Error(I18N.t('err.noStagingDir'));
+    if (it.missing || it.current?.truncated || !L.audioVerified(it.current) || !(it.current.langs || []).includes(code)) {
+      throw new Error(I18N.t('server.err.altNotInFile', { lang: L.label(code) }));
+    }
+    it.altAudio = [...new Set([...(it.altAudio || []), code])];
+    ctx.searcher.enqueue(it.key, { reason: I18N.t('search.reason.altAudio', { lang: L.label(code) }) });
+  } else {
+    clearAlt(it, code);
+    // Nabídnuté donory pro ten jazyk z čekajícího návrhu odebrat
+    for (const p of Object.values(store.s.proposals)) {
+      if (p.status !== 'pending' || p.itemKey !== it.key || ctx.inflight.has(p.id)) continue;
+      const keep = (p.candidates || []).filter((c) => !(c.altAudio && c.mergeLang === code));
+      if (keep.length === (p.candidates || []).length) continue;
+      p.candidates = keep;
+      p.updatedAt = new Date().toISOString();
+      if (!keep.length) Object.assign(p, { status: 'expired', note: I18N.t('search.note.nothingNow') });
+    }
+  }
+  store.save();
+  store.log('info', I18N.t(enabled ? 'server.altAudioOn' : 'server.altAudioOff', { label: itemLabel(it), lang: L.label(code) }));
   return itemView(it);
 });
 

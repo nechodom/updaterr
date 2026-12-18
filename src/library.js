@@ -29,6 +29,8 @@ function fileState(file, origLang) {
     audioSource: source,
     // Další dabingové jazyky, které soubor nemá – jen když jazyky stop známe ze souboru (z názvu se nehádá)
     extraMissing: source === 'mediainfo' ? L.extra().filter((c) => !audio.langs.includes(c)) : [],
+    // Jazyky zvukových stop (kódy) – jen když je známe ze souboru; k nim jde hledat alternativní stopu
+    langs: source === 'mediainfo' ? [...audio.langs] : [],
     quality: file?.quality?.quality?.name || '?',
     qrank: L.qualityRank(file?.quality),
     res: L.resolutionOf(file?.quality),
@@ -73,6 +75,7 @@ function seasonState(files, origLang) {
     audioSource: states.some((x) => x.audioSource === 'nazev') ? 'nazev' : 'mediainfo',
     // chybí aspoň v jedné epizodě; série s epizodou, kde jazyk známe jen z názvu, se neřeší (stejně jako film)
     extraMissing: states.some((x) => x.audioSource === 'nazev') ? [] : L.extra().filter((c) => states.some((x) => x.extraMissing.includes(c))),
+    langs: states.some((x) => x.audioSource === 'nazev') ? [] : [...new Set(states.flatMap((x) => x.langs))],
     quality: [...new Set(states.map((x) => x.quality))].join(' | '),
     qrank: Math.min(...states.map((x) => x.qrank)),
     res: Math.min(...states.map((x) => x.res)),

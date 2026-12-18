@@ -378,6 +378,23 @@ release search it already runs and proposes adding the track, one proposal optio
 </details>
 
 <details>
+<summary><b>Alternative audio in a language the file already has</b></summary>
+
+A file can have your language and still not the track you want: a single-voice translation where a multi-voice one
+or full dubbing exists. Open the item, and under *Alternative audio* click the language. Updaterr searches once more
+and puts up to six releases that carry that language into Proposals as *Add another … track*.
+
+- The track is added next to the existing ones. The video stays, no track is removed and the default track does
+  not change. The new track keeps the name it had in the donor, which usually says what translation it is.
+- Where the release name states the kind of translation (Dub, MVO, DVO, AVO, VO), the option shows it. Nothing is
+  guessed when the name says nothing, so check the release before you approve.
+- Nothing is downloaded by itself, in any auto-grab mode; you always pick the donor.
+- The request is per item and ends when a track is added, or when you click the language again.
+- It needs track merging turned on (Settings → *Track merging*) and works for languages known from the file's audio tracks. For series the
+  donors are season packs.
+</details>
+
+<details>
 <summary><b>New and classic design</b></summary>
 
 Since 1.3.1 the web UI has a new layout: settings split into sections grouped by intent, a library that opens with

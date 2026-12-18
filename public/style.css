@@ -929,3 +929,7 @@ table.lib { width: 100%; border-collapse: collapse; }
   .nc-panel { top: calc(100% + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - 140px); }
   .nc-head .btn span { display: none; }
 }
+
+/* Detail položky: alternativní zvuk – jazyky souboru jako přepínače */
+.alt-langs { display: flex; flex-wrap: wrap; gap: 8px; }
+.alt-langs .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
