@@ -390,8 +390,10 @@ and puts up to six releases that carry that language into Proposals as *Add anot
   guessed when the name says nothing, so check the release before you approve.
 - Nothing is downloaded by itself, in any auto-grab mode; you always pick the donor.
 - The request is per item and ends when a track is added, or when you click the language again.
-- It needs track merging turned on (Settings → *Track merging*) and works for languages known from the file's audio tracks. For series the
-  donors are season packs.
+- It needs track merging turned on (Settings → *Track merging*) and works for languages known from the file's audio
+  tracks. For series the donors are season packs.
+
+<img src="docs/screenshots/alt-audio.png" alt="Proposal with three releases offered as another Russian track" width="100%">
 </details>
 
 <details>

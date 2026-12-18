@@ -427,8 +427,10 @@ až šest releasů, které ten jazyk mají, jako *Přidat další … stopu*.
   nedomýšlí – release si před schválením zkontroluj.
 - Samo se nestahuje nic, v žádném režimu automatického stahování; donora vybíráš vždy ty.
 - Přání platí pro jednu položku a skončí přidáním stopy, nebo dalším kliknutím na jazyk.
-- Potřebuje zapnuté slučování stop (Nastavení → *Slučování stop*) a funguje pro jazyky známé ze zvukových stop souboru. U seriálů jsou donory
-  balíky celých sérií.
+- Potřebuje zapnuté slučování stop (Nastavení → *Slučování stop*) a funguje pro jazyky známé ze zvukových stop
+  souboru. U seriálů jsou donory balíky celých sérií.
+
+<img src="docs/screenshots/alt-audio.png" alt="Návrh se třemi releasy nabídnutými jako další ruská stopa" width="100%">
 </details>
 
 <details>
