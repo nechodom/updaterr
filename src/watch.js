@@ -120,12 +120,18 @@ function autoAllowed(store, item, cand) {
   // Další dabing (extraLang) cíl nepřibližuje – režim „jen cíl“ ho sám nestahuje
   const target = !cand.extraLang && L.wantScore(cand.tier, wantOf(store, item), item.origLang) === 3;
   const global = (st.autoGrab === 'target' && target) || st.autoGrab === 'any';
-  if (!watched && !global) return false;
-  const minConf = watched ? ['sure', 'likely'] : ['sure'];
+  // Dokončení prvního stažení (firstgrab.js followUp): chybějící jazyk se do čerstvě staženého souboru přidá sám.
+  // Když přidat nejde (žádný donor nesedí, v návrhu zbyla jen výměna), smí ho nahradit release, který jazyk má –
+  // i v nižším rozlišení: přesně ten by se bez plánu „obraz + stopa“ stáhl rovnou.
+  const want = wantOf(store, item);
+  const follow = Boolean(st.firstGrabComplete && !cand.extraLang && (store.s.firstGrab?.follow?.[item?.key] || 0) > Date.now()
+    && (cand.kind === 'merge' || L.wantScore(cand.tier, want, item.origLang) > L.wantScore(item.current?.tier, want, item.origLang)));
+  if (!watched && !global && !follow) return false;
+  const minConf = watched || follow ? ['sure', 'likely'] : ['sure'];
   if (!minConf.includes(cand.confidence)) return false;
   if (cand.seeders != null && cand.seeders < st.autoMinSeeders) return false;
   // Horší rozlišení kvůli jazyku jen po schválení – kromě slučování, kde video zůstává
-  if (cand.kind !== 'merge' && require('./search').lowerRes(cand)) return false;
+  if (cand.kind !== 'merge' && require('./search').lowerRes(cand) && !follow) return false;
   // Release, který by části epizod jazyk zhoršil (série s jednou epizodou v obou jazycích, balík jen v jednom), jen po schválení
   if (cand.worsens) return false;
   // Jiná verze filmu (Extended → kino verze) jen po schválení – u výměny přijdeš o střih, u sloučení nejspíš nesedí délka

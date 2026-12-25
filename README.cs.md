@@ -250,6 +250,15 @@ dvakrát (napřed verze Radarru, hned po ní upgrade).
   (hledání po přidání, RSS), stahování se zruší. Stejný release se jim nechá.
 - *Nic vhodného → hledá Radarr/Sonarr* (`firstGrabFallback`, zapnuto): když nic nesedí nebo selžou všechny pokusy,
   spustí se jejich hledání. Od té chvíle už jen upgrady.
+- *Chybějící jazyk přidat hned po stažení* (`firstGrabComplete`, zapnuto): když žádný release nemá oba jazyky,
+  stáhne se ten s nejlepším obrazem, ke kterému jde druhý jazyk přidat z jiného releasu, a hned po importu se ten
+  jazyk vyhledá a bez ptaní přidá jako zvuková stopa. Když žádný donor nesedí, smí soubor nahradit release, který
+  jazyk má. Platí 14 dní od stažení a potřebuje slučování stop; bez něj má jako dřív přednost dabing.
+- Mezi releasy se stejnými jazyky originál bez jazyka v názvu neprohraje s „Hindi + English“ v nižším rozlišení
+  a releasy bez cizích dabingů mají přednost.
+- Balíky více sérií: Sonarr naimportuje jen sérii z názvu složky a stažení pustí. Updaterr pak zbylé série
+  naimportuje ze složky stažení sám. Série, kterou balík opravdu neobsahoval, se vrátí do vlastního hledání
+  Updaterru (bez toho balíku); Sonarr ji převezme až po dvou takových kolech.
 - Nové položky se kontrolují každou minutu, s webhooky **On Movie Added** / **On Series Add** / **On Grab** hned.
   Takové stahování má v Aktivitě štítek *Nové*.
 - **Jellyseerr / Seerr**: když po žádosti sám spouští hledání v Radarru/Sonarru, stáhnou ho napřed oni a Updaterr

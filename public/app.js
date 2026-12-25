@@ -1501,6 +1501,7 @@ const SETTINGS_UI = [
       { title: t('settings.first.group.arr'), fields: [
         { k: 'firstGrabCancelArr', label: t('settings.field.firstGrabCancelArr.label'), help: t('settings.field.firstGrabCancelArr.help'), dep: 'firstGrab' },
         { k: 'firstGrabFallback', label: t('settings.field.firstGrabFallback.label'), help: t('settings.field.firstGrabFallback.help'), dep: 'firstGrab' },
+        { k: 'firstGrabComplete', label: t('settings.field.firstGrabComplete.label'), help: t('settings.field.firstGrabComplete.help'), dep: 'firstGrab' },
       ] },
     ] },
   { id: 'merge', grp: 'files', icon: 'merge', title: t('settings.merge.title'), nav: t('settings.merge.nav'), lead: t('settings.merge.lead'),

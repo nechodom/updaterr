@@ -10,20 +10,26 @@
 //    mu, jinak se jeho stažení zruší (firstGrabCancelArr) – i to, které se ve frontě objeví až později.
 //  - Nic vhodného, nebo všechny pokusy selhaly → položka se vrátí Radarru/Sonarru a spustí se jejich hledání
 //    (firstGrabFallback). Pak už běží jen běžné upgrady.
+//  - Release s oběma jazyky není → stáhne se ten s nejlepším obrazem, ke kterému jde druhý jazyk přidat z jiného
+//    releasu, a hned po importu se chybějící stopa hledá a přidává (followUp, firstGrabComplete).
+//  - Série, které po stažení zůstaly bez souboru (balík je neobsahoval), jdou zpět do vlastního hledání (requeue).
 //
 // Chybějící položka žije ve store.s.items s `missing: true` a prázdným `current`, dokud se nestáhne – stahování
 // (downloads.js) ji tak hlídá stejně jako upgrade (mrtvé torrenty, další kandidát, vynucený import, kontrola
 // jazyka). V Knihovně ani v přehledu se neukazuje.
 const L = require('./lang');
 const S = require('./seasons');
-const { newId } = require('./store');
+const { newId, stagingFor } = require('./store');
 const { posterOf } = require('./library');
-const { fetchReleases, itemLabel, basicReject, makeCandidate, rank, releaseRes, packLangs, isLocalIndexer } = require('./search');
+const { fetchReleases, itemLabel, itemNeeds, basicReject, makeCandidate, releaseRes, packLangs, isLocalIndexer, HARD_REJECT, rejectionsOf } = require('./search');
+const W = require('./watch');
 const { t } = require('./i18n');
 
 const MARGIN_MS = 10 * 60e3;          // cizí stažení až tak dlouho před zjištěním nové položky (hledání po přidání)
 const RETRY_MS = 10 * 60e3;           // chyba (třeba nedostupný indexer) → zkusit znovu za
 const MAX_TRIES = 3;
+const FOLLOW_MS = 14 * 86400e3;       // jak dlouho po prvním stažení se chybějící jazyk doplňuje bez ptaní
+const MAX_ROUNDS = 2;                 // kolikrát se série vrátí do vlastního hledání, než ji převezme Sonarr
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 const hashOf = (x) => String(x || '').toUpperCase();
@@ -88,7 +94,62 @@ function detectNew(fg, app, missing, items, now = Date.now()) {
 }
 
 // --- Vyhodnocení releasů --------------------------------------------------------------
-// Není s čím porovnávat – každý použitelný release je kandidát, pořadí určí jazyk, jistota, rozlišení, seedy.
+// Zvukové stopy v jazycích, o které nikdo nestojí (hindský nebo italský dabing u „Dual Audio“ releasů): ani dabing,
+// ani druhý jazyk, ani další dabingy z nastavení, ani originál díla
+function foreignLangs(langs, origLang) {
+  const wanted = new Set([L.primary(), L.secondary(), ...L.extra(), origLang].filter(Boolean));
+  return (langs || []).filter((c) => !wanted.has(c));
+}
+
+// Releasy, ze kterých by šel po stažení přidat zvuk (stejná pravidla jako merge.js donorsFor): { pri: [], sec: [] }.
+// Bez slučování stop (vypnuté, chybí qBittorrent nebo pracovní složka) nic.
+function mergeDonors(item, releases, ctx) {
+  const st = ctx.store.settings;
+  const out = { pri: [], sec: [] };
+  if (!st.mergeEnabled || !ctx.qbit?.enabled || !stagingFor(st, item.app)) return out;
+  const maxGB = item.app === 'radarr' ? st.mergeMaxDonorGB : st.maxEpisodeSizeGB * Math.max(1, item.episodeCount || 10);
+  for (const r of releases) {
+    if (r.protocol === 'usenet' || ctx.store.s.ignoredGuids[r.guid]) continue;
+    if (item.app === 'sonarr' && (!r.fullSeason || S.parseSeasons(r.title).length > 1 || (r.mappedSeasonNumber ?? r.seasonNumber) !== item.season)) continue;
+    if (rejectionsOf(r).some((x) => HARD_REJECT.test(x)) || L.JUNK_RE.test(r.title)) continue;
+    if ((Number(r.seeders) || 0) < st.minSeeders || (r.size || 0) / 1024 ** 3 > maxGB) continue;
+    const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: isLocalIndexer(r.indexer, st) });
+    if (lang.confidence === 'guess') continue;
+    for (const slot of ['pri', 'sec']) if (lang[slot]) out[slot].push(r);
+  }
+  return out;
+}
+
+// Pořadí pro první stažení (duplicity pryč – stejný release na víc indexerech, zůstane ten s nejvíc seedy):
+//  1. release s oběma jazyky, 2. release, ke kterému jde druhý jazyk přidat (plan) – mezi nimi rozhoduje obraz,
+//     ne to, který jazyk je první, 3. ostatní podle jazyka;
+//  pak jistota jazyka – jen tam, kde release něco slibuje (dabing): u čistého originálu „English“ v názvu nic
+//  nepřidává, a release bez jazyka v názvu nesmí prohrát s „Hindi + English“ v nižším rozlišení;
+//  pak balík pokrývající víc sérií, rozlišení, bez cizích dabingů, seedy.
+function rankFirst(out, item) {
+  const dedup = new Map();
+  for (const c of out) {
+    const k = c.title.toLowerCase().replace(/[^a-z0-9]+/g, '') + ':' + Math.round(c.size / 50e6);
+    const prev = dedup.get(k);
+    if (!prev || (c.seeders || 0) > (prev.seeders || 0)) dedup.set(k, c);
+  }
+  const goal = (c) => (c.tier >= 3 ? 2 : c.plan ? 1 : 0);
+  const conf = (c) => (!c.pri && item.origLang === L.secondary() ? CONF_RANK.sure : CONF_RANK[c.confidence]);
+  const seeds = (c) => Math.floor(Math.log2((c.seeders ?? 64) + 1));
+  return [...dedup.values()].sort((a, b) =>
+    goal(b) - goal(a) ||
+    (a.plan && b.plan ? b.res - a.res : 0) ||
+    b.tier - a.tier ||
+    conf(b) - conf(a) ||
+    (b.targetSeasons?.length || 1) - (a.targetSeasons?.length || 1) ||
+    b.res - a.res ||
+    (a.foreign?.length || 0) - (b.foreign?.length || 0) ||
+    seeds(b) - seeds(a) ||
+    b.qrank - a.qrank ||
+    (b.seeders || 0) - (a.seeders || 0));
+}
+
+// Není s čím porovnávat – každý použitelný release je kandidát, pořadí určí rankFirst.
 //   siblings – { [season]: item } ostatní chybějící série téhož seriálu, které se taky stahují poprvé
 function evaluateFirst(item, releases, ctx, { siblings } = {}) {
   const st = ctx.store.settings;
@@ -96,8 +157,13 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
   const stats = { total: releases.length, notPack: 0, multiSeason: 0, dead: 0, junk: 0, rejected: 0, size: 0, res: 0, ignored: 0 };
   const seasonItems = { ...(siblings || {}), ...(item.app === 'sonarr' ? { [item.season]: item } : {}) };
   const lowSeeds = (r) => r.protocol !== 'usenet' && (Number(r.seeders) || 0) < st.minSeeders * 3;
+  // Release, který sérii už jednou nepřinesl (requeue) – ani tentýž z jiného indexeru
+  const avoid = new Set(item.firstAvoid || []);
+  const donors = mergeDonors(item, releases, ctx);
+  const want = W.wantOf(ctx.store, item);
 
   for (const r of releases) {
+    if (avoid.has(r.guid) || avoid.has(norm(r.title))) { stats.ignored++; continue; }
     let seasons = null;
     if (item.app === 'sonarr') {
       if (!r.fullSeason) { stats.notPack++; continue; }
@@ -124,7 +190,18 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
       const warnings = [];
       if (lang.confidence === 'guess') warnings.push(t('search.warn.releaseGuess'));
       if (lowSeeds(r)) warnings.push(t('search.warn.lowSeeds'));
-      out.push(makeCandidate(r, { lang, tier: L.tierOf(lang, item.origLang), res, kind: 'first', warnings }));
+      const c = makeCandidate(r, { lang, tier: L.tierOf(lang, item.origLang), res, kind: 'first', warnings });
+      c.foreign = foreignLangs(lang.langs, item.origLang);
+      if (c.foreign.length) c.notes.push(t('firstgrab.note.foreign', { langs: c.foreign.map((x) => L.label(x)).join(', ') }));
+      // Jen jeden z jazyků: druhý přidat stopou z jiného releasu (stejné verze filmu), když takový je a jazyk se hledá
+      const slot = c.tier < 3 && lang.pri !== lang.sec ? (lang.pri ? 'sec' : 'pri') : null;
+      const donor = slot && (!want || want.includes(slot))
+        ? donors[slot].find((d) => d.guid !== r.guid && !(item.app === 'radarr' && L.editionWarning(r.title, d.title))) : null;
+      if (donor) {
+        c.plan = { lang: L.slotCode(slot), donor: donor.title };
+        c.notes.push(t('firstgrab.note.plan', { lang: L.label(c.plan.lang), title: donor.title }));
+      }
+      out.push(c);
       continue;
     }
 
@@ -145,6 +222,7 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
     if (shown.lang.confidence === 'guess') warnings.push(t('search.warn.releaseGuess'));
     if (lowSeeds(r)) warnings.push(t('search.warn.lowSeeds'));
     const c = makeCandidate(r, { lang: shown.lang, tier: shown.tier, res, kind: 'first', warnings });
+    c.foreign = foreignLangs(shown.lang.langs, item.origLang);
     const extra = seasons.filter((s) => !targets.includes(s));
     c.notes.unshift(t(extra.length ? 'firstgrab.note.packPart' : 'firstgrab.note.pack', { seasons: S.formatSeasons(seasons), targets: S.formatSeasons(targets) }));
     if (segments.length > 1) c.notes.push(seasons.map((s) => `S${String(s).padStart(2, '0')} ${L.tierLabel(seasonTiers[s])}`).join(', '));
@@ -154,7 +232,7 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
     });
     out.push(c);
   }
-  return { candidates: rank(out), stats };
+  return { candidates: rankFirst(out, item), stats };
 }
 
 // Záznam fronty Radarru/Sonarru patří k položce (u seriálu k některé ze sérií)
@@ -181,6 +259,7 @@ class FirstGrab {
     s.firstGrab.known ??= {};   // { [key]: kdy se poprvé objevila mezi chybějícími }
     s.firstGrab.primed ??= {};  // { radarr: true } – první průchod proběhl
     s.firstGrab.queue ??= [];   // [{ key, since, reason, tries, notBefore }]
+    s.firstGrab.follow ??= {};  // { [key]: do kdy se chybějící jazyk doplňuje bez ptaní (followUp) }
     return s.firstGrab;
   }
 
@@ -219,6 +298,7 @@ class FirstGrab {
     const fg = this.fg;
     this.polling = true;
     try {
+      for (const [key, until] of Object.entries(fg.follow)) if (until < Date.now()) delete fg.follow[key];
       for (const app of ['radarr', 'sonarr']) {
         // Vypnuto → po zapnutí se znovu jen zapamatuje, co chybí (nestahovat, co mezitím přibylo)
         if (!this.enabledFor(app)) {
@@ -302,7 +382,7 @@ class FirstGrab {
     const label = itemLabel(item);
     if (!(await this.stillMissing(item))) {
       store.log('info', t('firstgrab.arrGotIt', { label, app: appName(item.app) }));
-      this.release(item);
+      this.release(item, { follow: true });
       return;
     }
     const { proposal: p } = await this.search(item, { reason: job.reason });
@@ -316,7 +396,7 @@ class FirstGrab {
     if (same) {
       Object.assign(p, { status: 'expired', note: t('firstgrab.sameNote', { app: appName(item.app) }), updatedAt: new Date().toISOString() });
       store.log('info', t('firstgrab.same', { label, app: appName(item.app), title: same.title }));
-      this.release(item);
+      this.release(item, { follow: true });
       return;
     }
     const d = await this.ctx.grab(p.id, 0, { auto: true });
@@ -363,6 +443,7 @@ class FirstGrab {
     store.log('info', t('firstgrab.picked', {
       label, tier: L.tierLabel(c.tier), quality: c.quality, seeders: c.seeders ?? '?', title: c.title, reason,
       pack: c.targetSeasons?.length > 1 ? t('firstgrab.pickedPack', { seasons: S.formatSeasons(c.targetSeasons) }) : '',
+      plan: c.plan ? t('firstgrab.pickedPlan', { lang: L.label(c.plan.lang) }) : '',
     }));
     store.save();
     return { proposal: p, groupProposal: null, candidates: top };
@@ -465,31 +546,66 @@ class FirstGrab {
       }
     }
     store.log('info', `${itemLabel(item)}: ${why}${note}`);
-    this.release(item);
+    this.release(item, { follow: true });
   }
 
-  // Konec prvního stažení bez výsledku – položka zmizí, do knihovny se dostane se souborem
-  release(item) {
+  // Konec prvního stažení bez výsledku – položka zmizí, do knihovny se dostane se souborem.
+  // follow: stáhne ji Radarr/Sonarr – až bude v knihovně, chybějící jazyk se doplní stejně jako po vlastním stažení
+  release(item, { follow = false } = {}) {
     const { store } = this.ctx;
     const now = new Date().toISOString();
     for (const p of Object.values(store.s.proposals)) {
       if (p.first && p.itemKey === item.key && p.status === 'pending') Object.assign(p, { status: 'expired', updatedAt: now });
     }
     this.fg.queue = this.fg.queue.filter((j) => j.key !== item.key);
+    if (follow && store.settings.firstGrabComplete) this.fg.follow[item.key] = Date.now() + FOLLOW_MS;
     if (store.s.items[item.key]?.missing) delete store.s.items[item.key];
     store.save();
   }
 
+  // První stažení je v knihovně, ale chybí mu jazyk (stáhl se jen dabing, nebo jen originál): hned hledat, odkud
+  // ho přidat, a přidání stopy pustit bez ptaní (watch.js autoAllowed). Jinak by se čekalo na běžnou kontrolu
+  // za dny – a u další série už hlídaného seriálu by se nic nestalo vůbec.
+  followUp(items) {
+    const { store } = this.ctx;
+    const st = store.settings;
+    const out = [];
+    for (const it of items) {
+      delete it.firstRounds;
+      delete it.firstAvoid;
+      if (!st.firstGrabComplete || !itemNeeds(it, st, W.wantOf(store, it), W.codecOf(store, it)).lang) continue;
+      this.fg.follow[it.key] = Date.now() + FOLLOW_MS;
+      this.ctx.searcher?.enqueue(it.key, { reason: t('firstgrab.reason.complete') });
+      store.log('info', t('firstgrab.followUp', { label: itemLabel(it), tier: L.tierLabel(it.current.tier) }));
+      out.push(it);
+    }
+    return out;
+  }
+
+  // Série zůstala po stažení bez souboru (balík ji neobsahoval, náhrada ji nepokrývá) → hledat pro ni znovu
+  // vlastní release, jen ne ten, který ji už jednou nepřinesl. Po MAX_ROUNDS kolech ji převezme Sonarr.
+  async requeue(item, why, d) {
+    const { store } = this.ctx;
+    item.firstRounds = (item.firstRounds || 0) + 1;
+    if (item.firstRounds > MAX_ROUNDS || !this.enabledFor(item.app)) return this.handover(item, why);
+    item.firstAvoid = [...new Set([...(item.firstAvoid || []), d.guid, norm(d.title)].filter(Boolean))];
+    this.fg.queue = this.fg.queue.filter((j) => j.key !== item.key);
+    this.fg.queue.push({ key: item.key, since: Date.now(), reason: t('firstgrab.reason.rest'), tries: 0 });
+    store.log('info', t('firstgrab.requeued', { label: itemLabel(item), why }));
+  }
+
   // Stahování skončilo bez úspěchu a bez náhrady (downloads.js)
   // keepProposal: stažení se povedlo (vracejí se jen série, které v balíku nebyly) – návrh zůstává „staženo“
-  async giveUp(d, why, { search = true, keepProposal = false } = {}) {
+  // requeue: položku nevracet Sonarru, ale znovu vybrat vlastní release (bez toho z `d`)
+  async giveUp(d, why, { search = true, keepProposal = false, requeue = false } = {}) {
     const { store } = this.ctx;
     const p = store.s.proposals[d.proposalId];
     if (p && p.downloadId === d.id && !keepProposal) Object.assign(p, { status: 'expired', note: why, updatedAt: new Date().toISOString() });
     for (const k of d.itemKeys || [d.itemKey]) {
       const it = store.s.items[k];
       if (!it?.missing) continue;
-      if (search) await this.handover(it, why);
+      if (requeue) await this.requeue(it, why, d);
+      else if (search) await this.handover(it, why);
       else {
         store.log('info', t('firstgrab.giveUp', { label: itemLabel(it), why, app: appName(it.app) }));
         this.release(it);
@@ -498,4 +614,4 @@ class FirstGrab {
   }
 }
 
-module.exports = { FirstGrab, missingMovies, missingSeasons, detectNew, evaluateFirst, emptyCurrent, queueOfItem };
+module.exports = { FirstGrab, missingMovies, missingSeasons, detectNew, evaluateFirst, rankFirst, mergeDonors, foreignLangs, emptyCurrent, queueOfItem };

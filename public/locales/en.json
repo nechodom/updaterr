@@ -1001,6 +1001,8 @@
   "settings.field.firstGrabCancelArr.label": "Cancel their download",
   "settings.field.firstGrabCancelArr.help": "when they manage to grab a different release first (search after adding, RSS) than Updaterr picked · the same release is left to them",
   "settings.field.firstGrabFallback.label": "Nothing suitable → Radarr/Sonarr searches",
+  "settings.field.firstGrabComplete.label": "Add the missing language right after the download",
+  "settings.field.firstGrabComplete.help": "when no release has both languages, the one with the best video is downloaded and the other language is searched for at once and added as an audio track without asking · needs track merging · for 14 days after the download",
   "settings.field.firstGrabFallback.help": "when Updaterr finds nothing or all attempts fail, it starts their search · from then on only upgrades",
   "settings.field.mergeCredit.label": "Credit in the added track's name",
   "settings.field.mergeCredit.help": "the player shows e.g. “{name} (By: Updaterr)” · applies to newly merged files",

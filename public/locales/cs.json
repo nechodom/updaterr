@@ -1034,6 +1034,8 @@
   "settings.field.firstGrabCancelArr.label": "Zrušit jejich stažení",
   "settings.field.firstGrabCancelArr.help": "když stihnou stáhnout dřív (hledání po přidání, RSS) jiný release, než vybral Updaterr · stejný release se jim nechá",
   "settings.field.firstGrabFallback.label": "Nic vhodného → hledá Radarr/Sonarr",
+  "settings.field.firstGrabComplete.label": "Chybějící jazyk přidat hned po stažení",
+  "settings.field.firstGrabComplete.help": "když žádný release nemá oba jazyky, stáhne se ten s nejlepším obrazem a druhý jazyk se hned vyhledá a bez ptaní přidá jako zvuková stopa · potřebuje slučování stop · 14 dní od stažení",
   "settings.field.firstGrabFallback.help": "když Updaterr nic nenajde nebo všechny pokusy selžou, spustí jejich hledání · dál už jen upgrady",
   "settings.field.mergeCredit.label": "Podpis v názvu přidané stopy",
   "settings.field.mergeCredit.help": "přehrávač ukáže třeba „{name} (By: Updaterr)“ · platí pro nově sloučené soubory",

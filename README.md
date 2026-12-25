@@ -240,6 +240,16 @@ the same title isn't downloaded twice (Radarr's version first, the upgrade right
   adding, RSS), it's cancelled. The same release is left to them.
 - *Nothing suitable → Radarr/Sonarr searches* (`firstGrabFallback`, on): when nothing fits or all attempts fail,
   their own search starts. From then on only upgrades.
+- *Add the missing language right after the download* (`firstGrabComplete`, on): when no release has both
+  languages, Updaterr downloads the one with the best video to which the other language can be added from another
+  release, and as soon as it is imported it searches for that language and adds it as an audio track without asking.
+  If no donor fits, the release that has the language may replace the file. This applies for 14 days after the
+  download and needs track merging; without it the dub comes first, as before.
+- Among releases with the same languages, an original without a language in its name is not beaten by a
+  lower-resolution "Hindi + English" one, and releases without foreign dubs come first.
+- Multi-season packs: Sonarr imports only the season named in the folder and drops the download. Updaterr then
+  imports the remaining seasons from the download folder itself. A season the pack really did not contain goes back
+  to Updaterr's own search (without that pack); Sonarr takes over only after two such rounds.
 - New items are picked up every minute, or immediately with the **On Movie Added** / **On Series Add** / **On Grab**
   webhooks. Such downloads have a *New* tag in Activity.
 - **Jellyseerr / Seerr**: if it's set to start a search in Radarr/Sonarr after a request, they download first and

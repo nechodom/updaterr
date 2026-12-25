@@ -73,6 +73,11 @@ class ArrClient {
     return this.get('/manualimport', { downloadId, filterExistingFiles: false }, { timeoutMs: 120_000 });
   }
 
+  // Soubory ve složce stažení, které Radarr/Sonarr už ve frontě nesleduje (balík více sérií po importu první série)
+  manualImportFolder(folder, seriesId) {
+    return this.get('/manualimport', { folder, seriesId, filterExistingFiles: true }, { timeoutMs: 300_000 });
+  }
+
   command(body) { return this.post('/command', body); }
 
   // Jazyky jako objekty Radarru/Sonarru ({ id, name }) pro ruční import – ID se mezi Radarrem a Sonarrem liší,

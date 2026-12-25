@@ -19,6 +19,8 @@ const FRESH_MS = 20 * 60e3;            // výsledky hledání starší než tohl
 const UPGRADE_REJECTION = /upgrade|cutoff|existing (movie |episode )?file|custom format/i;
 // Název souboru nejde rozparsovat (třeba překlep v roce) – film Radarr zná podle downloadId, chybí jen kvalita
 const PARSE_REJECTION = /unable to parse/i;
+// Balík více sérií: Sonarr čeká jen sérii z názvu složky („Episode 2x01 was unexpected considering the … folder name“)
+const PACK_REJECTION = /was unexpected considering/i;
 const VIDEO_EXT = /\.(mkv|mp4|m4v|avi|ts|m2ts|wmv|mov|mpe?g)$/i;
 const GONE = new Set(['failed', 'dismissed']);
 // Stav fronty Radarru/Sonarru, kdy torrent stát smí: čeká ve frontě qBittorrentu, je ručně zastavený, klient neodpovídá
@@ -306,6 +308,7 @@ class Downloads {
       part.seenInQueue = true;
       part.lastSeenInQueue = now;
       part.queueId = q.id;
+      if (q.outputPath) part.outputPath = q.outputPath; // kde stažení leží – pro import zbylých sérií balíku (importRest)
       if (q.guessed) {
         part.guessed = true; // spárováno jen odhadem – hash nepřebírat (úklid by mohl smazat cizí torrent)
         part.queueDownloadId = q.downloadId || null; // jen pro vynucený import tohohle záznamu fronty
@@ -396,6 +399,12 @@ class Downloads {
     if (keys.length) {
       // MediaInfo se po importu chvíli počítá
       d.importSeenAt ??= now;
+      // Balík více sérií: Sonarr naimportuje sérii z názvu a stažení z fronty vyřadí – zbylé série dotáhnout ručně
+      const pending = (d.itemKeys || []).filter((k) => !changed[k] && store.s.items[k]);
+      if (d.seasons?.length > 1 && pending.length && await this.importRest(d, parts[0], pending)) {
+        d.state = 'importing';
+        return;
+      }
       if (keys.some((k) => !changed[k].mediaInfoKnown) && now - d.importSeenAt < 15 * 60e3) return;
       for (const k of keys) {
         const { mediaInfoKnown, ...current } = changed[k];
@@ -453,8 +462,10 @@ class Downloads {
         for (const it of W.watchFirst(store, firstItems)) {
           store.log('info', t(it.watch?.auto || store.s.watchSeries?.[it.arrId]?.auto ? 'download.firstWatchAuto' : 'download.firstWatch', { what: it.app === 'sonarr' ? it.title : itemLabel(it) }));
         }
-        // Série, které z balíku zůstaly bez souboru, vrátit Sonarru
-        await this.ctx.firstGrab.giveUp(d, t('download.giveUp.notInPack'), { keepProposal: true });
+        // Chybí některý jazyk → hned hledat, odkud ho přidat (ne až při běžné kontrole)
+        this.ctx.firstGrab.followUp(firstItems);
+        // Série, které z balíku zůstaly bez souboru: vybrat pro ně vlastní release (až když nic není, převezme Sonarr)
+        await this.ctx.firstGrab.giveUp(d, t('download.giveUp.notInPack'), { keepProposal: true, requeue: true });
       }
       if (d.candidate.kind === 'cutmatch') await this.chainMerge(d);
       notify.download(d, 'done').catch(() => {});
@@ -514,12 +525,69 @@ class Downloads {
   }
 
   // První stažení balíku selhalo a náhrada pokrývá jen část sérií: zbylé vrátit prvnímu stažení
-  // (firstgrab.js je předá Sonarru) – jinak by na ně čekalo stahování, které už neběží
+  // (firstgrab.js pro ně vybere vlastní release) – jinak by na ně čekalo stahování, které už neběží
   async returnUncovered(d, replacement, reason) {
     const covered = new Set(replacement.itemKeys || [replacement.itemKey]);
     const rest = (d.itemKeys || [d.itemKey]).filter((k) => !covered.has(k));
-    if (rest.length) await this.ctx.firstGrab.giveUp({ ...d, proposalId: null, itemKeys: rest }, t('download.giveUp.notInReplacement', { reason }));
+    if (rest.length) await this.ctx.firstGrab.giveUp({ ...d, proposalId: null, itemKeys: rest }, t('download.giveUp.notInReplacement', { reason }), { requeue: true });
     return rest;
+  }
+
+  // Složka stažení, jak ji vidí Radarr/Sonarr (z fronty), jinak cesta torrentu v qBittorrentu
+  async contentPath(part) {
+    if (part.outputPath) return part.outputPath;
+    const hash = String(part.downloadId || part.infoHash || '').toLowerCase();
+    if (!/^[0-9a-f]{40}$/.test(hash) || !this.ctx.qbit?.enabled) return null;
+    try {
+      const [tor] = await this.ctx.qbit.byHashes([hash]);
+      return tor?.content_path || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Jeden soubor z ručního importu → položka příkazu ManualImport
+  importFile(d, f, downloadId) {
+    // Kvalitu/jazyky, které Radarr z názvu nevyčetl, doplnit podle stahovaného release
+    const quality = f.quality?.quality ? f.quality : d.candidate?.arr?.quality;
+    const languages = f.languages?.length ? f.languages : d.candidate?.arr?.languages || [];
+    const base = { path: f.path, quality, languages, releaseGroup: f.releaseGroup, downloadId, indexerFlags: f.indexerFlags || 0 };
+    return d.app === 'radarr'
+      ? { ...base, movieId: d.arrId }
+      : { ...base, seriesId: d.arrId, episodeIds: f.episodes.map((e) => e.id), releaseType: f.releaseType };
+  }
+
+  // Balík více sérií, ve frontě už nic není, ale část sérií soubory nemá: Sonarr naimportoval jen sérii z názvu
+  // složky, stažení označil za hotové a zbylé série nechal ležet v torrentu. Naimportovat je ručně ze složky
+  // stažení – jednou. Vrací true, dokud import běží (stahování se zatím neuzavírá, torrent se nemaže).
+  async importRest(d, part, pendingKeys) {
+    const { store } = this.ctx;
+    const now = Date.now();
+    if (await this.importRunning(d, part)) return true;
+    // Příkaz, který nejde sledovat (Sonarr nevrátil id): dát mu čas
+    if (part.restImportAt) return part.restImportCmd == null && part.restImportFiles > 0 && now - part.restImportAt < 10 * 60e3;
+    part.restImportAt = now;
+    part.restImportFiles = 0;
+    const seasons = pendingKeys.map((k) => store.s.items[k].season);
+    try {
+      const folder = await this.contentPath(part);
+      if (!folder) throw new Error(t('download.rest.noFolder'));
+      const client = this.client(d.app);
+      const list = await client.manualImportFolder(folder, d.arrId);
+      const usable = (list || []).filter((f) => f.series?.id === d.arrId && f.episodes?.length
+        && f.episodes.every((e) => seasons.includes(e.seasonNumber))
+        && reasons(f).every((r) => UPGRADE_REJECTION.test(r) || PACK_REJECTION.test(r)));
+      if (!usable.length) throw new Error([...new Set((list || []).flatMap(reasons))].slice(0, 3).join('; ') || t('download.noFiles'));
+      const cmd = await client.command({ name: 'ManualImport', importMode: 'auto', files: usable.map((f) => this.importFile(d, f, part.downloadId || part.queueDownloadId)) });
+      part.restImportCmd = cmd?.id ?? null;
+      part.forceImportCmd = part.restImportCmd;
+      part.restImportFiles = usable.length;
+      store.log('info', t('download.rest.importing', { label: d.label, count: usable.length, seasons: S.formatSeasons(seasons) }));
+      return true;
+    } catch (e) {
+      store.log('warn', t('download.rest.failed', { label: d.label, seasons: S.formatSeasons(seasons), error: e.message }));
+      return false;
+    }
   }
 
   // Stav torrentů stahování přímo v qBittorrentu: null = nejde ověřit (není nastavený),
@@ -574,9 +642,10 @@ class Downloads {
     const downloadId = part.downloadId || part.queueDownloadId;
     const list = await client.manualImportList(downloadId);
     const unparsed = (f) => d.app === 'radarr' && reasons(f).some((r) => PARSE_REJECTION.test(r));
+    const pack = d.seasons?.length > 1;
     let usable = list.filter((f) => {
       const rs = reasons(f);
-      if (rs.length && !rs.every((r) => UPGRADE_REJECTION.test(r) || (unparsed(f) && PARSE_REJECTION.test(r)))) return false;
+      if (rs.length && !rs.every((r) => UPGRADE_REJECTION.test(r) || (unparsed(f) && PARSE_REJECTION.test(r)) || (pack && PACK_REJECTION.test(r)))) return false;
       if (d.app === 'radarr') return f.movie?.id === d.arrId && (!unparsed(f) || VIDEO_EXT.test(f.path));
       if (f.series?.id !== d.arrId || !f.episodes?.length) return false;
       // z balíku více sérií jen série, které nahrazujeme
@@ -601,15 +670,7 @@ class Downloads {
       }
       return;
     }
-    const files = usable.map((f) => {
-      // Kvalitu/jazyky, které Radarr z názvu nevyčetl, doplnit podle stahovaného release
-      const quality = f.quality?.quality ? f.quality : d.candidate?.arr?.quality;
-      const languages = f.languages?.length ? f.languages : d.candidate?.arr?.languages || [];
-      const base = { path: f.path, quality, languages, releaseGroup: f.releaseGroup, downloadId, indexerFlags: f.indexerFlags || 0 };
-      return d.app === 'radarr'
-        ? { ...base, movieId: d.arrId }
-        : { ...base, seriesId: d.arrId, episodeIds: f.episodes.map((e) => e.id), releaseType: f.releaseType };
-    });
+    const files = usable.map((f) => this.importFile(d, f, downloadId));
     const cmd = await client.command({ name: 'ManualImport', importMode: 'auto', files });
     part.forceImportCmd = cmd?.id ?? null;
     store.log('info', t('download.forcing', {

@@ -80,6 +80,7 @@ const DEFAULT_SETTINGS = {
   firstGrabSeries: true,
   firstGrabCancelArr: true,   // co mezitím stáhl sám Radarr/Sonarr (a je to jiný release), zrušit
   firstGrabFallback: true,    // nic vhodného / všechny pokusy selhaly → spustit hledání v Radarru/Sonarru
+  firstGrabComplete: true,    // po prvním stažení hned hledat a bez ptaní přidat chybějící jazyk (stopu z jiného releasu)
   // Ověřit jazyk poslechem (whisper.cpp) – odhalí chybně označené stopy, např. českou stopu jako "eng"
   verifySpeech: true,
   useGpu: true,               // Whisper na grafické kartě (Vulkan), když je připojená – jinak procesor (gpu.js)
