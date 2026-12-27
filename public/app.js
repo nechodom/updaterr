@@ -305,6 +305,13 @@ function poster(url, cls = 'poster') {
 // Guid kandidáta, který se právě schvaluje – ze serveru (i když schválení přišlo z Telegramu/ntfy), nebo z tohohle okna
 const approvingGuid = (p) => p.approving || S.grabbing[p.id] || null;
 
+function audioRows(rows) {
+  if (!rows?.length) return '';
+  const row = labels => `<span class="o-audio">${labels.map(label => `<span class="chip">${esc(label)}</span>`).join('')}</span>`;
+  if (rows.length === 1) return row(rows[0]);
+  return `<details class="o-tracks"><summary>${row(rows[0])} +${rows.length - 1}</summary>${rows.slice(1).map(row).join('')}</details>`;
+}
+
 function optionRow(p, c, i, pending) {
   const chosen = p.status === 'grabbed' && (p.grabbedGuid ? p.grabbedGuid === c.guid && (!p.grabbedKind || p.grabbedKind === c.kind) : p.grabbedIdx === i);
   const title = /^https?:\/\//i.test(c.infoUrl || '') ? `<a href="${esc(c.infoUrl)}" target="_blank" rel="noreferrer noopener">${esc(c.title)}</a>` : esc(c.title);
@@ -325,6 +332,7 @@ function optionRow(p, c, i, pending) {
     <div>
       <div class="o-top">${kindBadge(c)}${tierChip(c.tier)}${c.kind !== 'merge' && (c.kind === 'codec' || p.item?.codec) ? codecChip(c.vcodecName, c.vcodec >= CODEC_RANK[p.item?.codec]) : ''}${CONF[c.confidence] ? `<span class="chip warn" title="${t('option.guessTitle')}">${CONF[c.confidence]}</span>` : ''}${c.smallest ? `<span class="chip ok" title="${t('option.smallestTitle')}">${t('option.smallest')}</span>` : ''}${i === 0 && pending ? `<span class="best-tag">${t('option.best')}</span>` : ''}</div>
       <div class="o-title">${title}</div>
+      ${audioRows(c.audioBadges)}
       ${notes || warns ? `<div class="o-sub">${notes}${warns}</div>` : ''}
     </div>
     <div class="o-right">

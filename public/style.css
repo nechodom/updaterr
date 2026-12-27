@@ -251,6 +251,10 @@ main { max-width: 1320px; margin: 0 auto; padding: 26px 24px 80px; outline: none
 .option.chosen { background: var(--accent-soft); }
 .o-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 5px; }
 .o-title { font-family: var(--mono); font-size: 12.5px; color: var(--text-2); word-break: break-word; }
+.o-audio { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; max-width: 100%; vertical-align: middle; }
+.o-audio .chip { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 22px; }
+.o-tracks summary { cursor: pointer; font-size: 12px; color: var(--text-2); }
+.o-tracks > .o-audio { display: flex; }
 .o-title a { color: inherit; }
 .o-title a:hover { color: var(--accent); }
 .o-sub { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }

@@ -28,6 +28,7 @@ const { FirstGrab } = require('./firstgrab');
 const { Jellyseerr } = require('./jellyseerr');
 const W = require('./watch');
 const L = require('./lang');
+const { audioBadges } = require('./proposalAudio');
 const LANGS = require('./languages');
 const I18N = require('./i18n');
 const C = require('./codec');
@@ -204,7 +205,7 @@ route('GET', '/api/proposals', () => Object.values(store.s.proposals)
   .filter((p) => !p.first && (p.status === 'pending' || Date.now() - Date.parse(p.updatedAt) < 14 * 86400e3))
   .map((p) => ({
     ...p,
-    candidates: (p.candidates || []).map((c) => ({ ...publicCand(c), cid: candId(c) })),
+    candidates: (p.candidates || []).map((c) => ({ ...publicCand(c), cid: candId(c), audioBadges: p.status === 'pending' ? audioBadges(c) : undefined })),
     item: store.s.items[p.itemKey] ? itemView(store.s.items[p.itemKey]) : null,
     otherSeasons: otherSeasons(p),
     approving: ctx.inflight.get(p.id) || null, // guid kandidáta, který se právě schvaluje
