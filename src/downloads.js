@@ -617,8 +617,10 @@ class Downloads {
     try {
       const cmd = await this.client(d.app).get(`/command/${part.forceImportCmd}`);
       return ['queued', 'started'].includes(cmd?.status);
-    } catch {
-      return false; // příkaz už Radarr/Sonarr zapomněl (restart) – doběhl
+    } catch (e) {
+      // 404 = příkaz už Radarr/Sonarr zapomněl (restart) – doběhl. Jiná chyba (timeout při kopírování) nic neříká:
+      // brát jako běžící, jinak by úklid smazal torrent i se soubory, které se ještě importují.
+      return e.status !== 404;
     }
   }
 
@@ -710,7 +712,7 @@ class Downloads {
       try {
         const res = await searchItem(this.ctx, item, { reason: t('download.reason.replacement'), silent: true });
         const next = d.groupKey ? res.groupProposal : res.proposal;
-        if (next) {
+        if (next && !retryNeedsApproval(next.candidates?.[0], d.candidate)) {
           const r = await this.ctx.grab(next.id, 0, { retryOf: d });
           d.replacedBy = r.id;
           // Původní návrh by jinak navždy visel jako „stahuje se“ (a nešel by odmítnout)
@@ -733,4 +735,10 @@ class Downloads {
   }
 }
 
-module.exports = { Downloads };
+// Co samo nestáhne ani automat (jiná verze filmu, zhoršení, alternativní stopa – watch.js autoAllowed), nestáhne
+// ani náhradní pokus po selhání, leda to člověk schválil už u původního stahování. Návrh pak zůstane ke schválení.
+function retryNeedsApproval(c, was) {
+  return Boolean(c) && ((c.kind === 'cutmatch' && was?.kind !== 'cutmatch') || ['otherEdition', 'otherCut', 'worsens', 'altAudio'].some((k) => c[k] && !was?.[k]));
+}
+
+module.exports = { Downloads, retryNeedsApproval };

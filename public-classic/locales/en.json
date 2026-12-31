@@ -151,6 +151,7 @@
   "proposals.reject": "Not interested",
   "proposals.detail": "Details",
   "kind.merge": "Add {lang} audio",
+  "kind.mergeAlt": "Add another {lang} track",
   "kind.set": {
     "one": "Set – {count} torrent",
     "other": "Set – {count} torrents"
@@ -187,9 +188,6 @@
     "one": "{count} TV season",
     "other": "{count} TV seasons"
   },
-  "library.bulkP": "Check all without {p}",
-  "library.bulkPTitle": "Queues every item without a {p} dub",
-  "library.bulkPS": "All without {p} + {s}",
   "library.syncTitle": "Reload the library from Radarr and Sonarr",
   "library.syncLabel": "Reload library",
   "library.searchPlaceholder": "Search titles…   /",
@@ -702,11 +700,6 @@
     "one": "{count} torrent will be downloaded.",
     "other": "{count} torrents will be downloaded."
   },
-  "confirm.bulk.title": "Check again?",
-  "confirm.bulk.text": "This queues {items} {which}. Searches run one at a time every {sec} s, so it takes about {dur}.",
-  "confirm.bulk.noP": "without a {p} dub",
-  "confirm.bulk.noPS": "without {p} + {s}",
-  "confirm.bulk.ok": "Queue",
   "confirm.syncfix.title": "Fix the dub sync?",
   "confirm.syncfix.text": "{warn} ({lag}). I'll create a new file with the {p} track shifted, measure it again and only if it matches, import it via {app}. The original file is kept as a backup for {days} days. It takes a few minutes.",
   "confirm.syncfix.ok": "Fix",
@@ -749,10 +742,6 @@
   "toast.wantDefault": "Searching for {p} and {s} (default)",
   "toast.ignored": "The item won't be checked anymore",
   "toast.unignored": "No longer ignored",
-  "toast.queued": {
-    "one": "{count} item queued",
-    "other": "{count} items queued"
-  },
   "toast.librarySynced": "Library loaded",
   "toast.langWrong": "The tracks were mislabeled – actually {tier}",
   "toast.langOk": "The track language matches the speech",

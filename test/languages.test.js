@@ -133,7 +133,10 @@ test('Turkish release names: TR beside another language, DUAL TR and the groups 
   assert.strictEqual(dub('Film.2020.1080p.DUAL.x264.TR.Altyazili-TURG')[0], false, 'Turkish subtitles only');
   assert.strictEqual(dub('Film.2020.1080p.GER.DUAL.x264-TURG')[0], false, 'another language is named');
   assert.strictEqual(dub('Turg.Dual.2020.1080p.x264-GRP')[0], false, 'words of the title');
+  assert.strictEqual(dub('Dual.2022.1080p.WEB-DL.x264-TURG')[0], false, 'a film called Dual');
   assert.strictEqual(dub('Film.2020.1080p.DUAL.x264-GRP')[0], false);
+  assert.deepStrictEqual(dub('El.Tren.2020.1080p.WEB-DL.x264-GRP', 'es').slice(0, 2), [false, false], '"tren" is a word of the title');
+  assert.deepStrictEqual(dub('Film.2020.1080p.TREN.x264-GRP').slice(0, 2), [true, true], 'behind the title it is TR + EN');
   L.configure({ primary: 'cs', secondary: 'en', extra: 'tr' });
   assert.strictEqual(L.releaseHasLang('Show.S01.1080p.WEB-DL.DUAL.x264-TURG', 'tr'), 'likely');
   L.configure({ primary: 'cs', secondary: 'en' });
@@ -156,6 +159,34 @@ test('the original counts as the second language: such a file lacks only the dub
     assert.strictEqual(tier(['tr'], 'tr'), 3);
     // Release names say less than files, there nothing changes
     assert.strictEqual(L.tierOf({ pri: true, sec: false }, 'ko'), 2);
+  } finally {
+    L.configure({ primary: 'cs', secondary: 'en' });
+  }
+});
+
+test('titulky, „Part 2“ a slova z názvu nejsou dabing', () => {
+  const ev = (title, cfg = { primary: 'cs', secondary: 'en' }, origLang = 'en') => {
+    L.configure(cfg);
+    try { const r = L.evaluateRelease(title, { origLang }); return [r.pri, r.langs.join()]; } finally { L.configure({ primary: 'cs', secondary: 'en' }); }
+  };
+  for (const t of ['Film.2020.1080p.CZ.SoftSubs', 'Film.2020.1080p.CZ.SubForced', 'Film.2020.1080p.CZ.fullsub', 'Film.2020.1080p.ESubs.CZ',
+    'Film.2020.1080p.SubPack.CZ', 'Film.2020.1080p.MULTiSUB.CZ', 'Film.2020.1080p.BluRay.x264.MultiSub.CZ.SK']) assert.strictEqual(ev(t)[0], false, t);
+  assert.deepStrictEqual(ev('Film.2020.1080p.CZ.EN.Multisubs'), [true, 'cs,en'], 'zvuk CZ a EN, titulků víc');
+  assert.deepStrictEqual(ev('Film.2020.1080p.CZ.dabing.ESubs'), [true, 'cs']);
+  assert.deepStrictEqual(ev('Show.S04.Pt.2.1080p.WEB', { primary: 'pt', secondary: 'en' }), [false, '']);
+  assert.deepStrictEqual(ev('Show.S04.1080p.PT.EN.WEB', { primary: 'pt', secondary: 'en' }), [true, 'pt,en']);
+  assert.deepStrictEqual(ev('Filme.2020.PT.5.1.1080p.x264', { primary: 'pt', secondary: 'en' }), [true, 'pt'], 'počet kanálů není Part 5');
+  assert.deepStrictEqual(ev('Filme.2020.1080p.DUAL.PT.2.0.x264', { primary: 'pt', secondary: 'en' })[0], true);
+  assert.deepStrictEqual(ev('Hunger.2008.1080p.BluRay.x264', { primary: 'de', secondary: 'en' }), [false, '']);
+  assert.deepStrictEqual(ev('Film.2008.1080p.CZESLO.x264'), [true, 'cs,sk'], 'za názvem se slepené kódy dělí dál');
+});
+
+test('originál jako druhý jazyk: release, který originál výslovně uvádí, je stejně úplný jako soubor', () => {
+  L.configure({ primary: 'tr', secondary: 'en', originalCounts: true });
+  try {
+    const tier = (title) => L.fileTier(L.evaluateRelease(title, { origLang: 'ko' }), 'ko');
+    assert.strictEqual(tier('Film.2020.2160p.TR.KOR.x265'), 3);
+    assert.strictEqual(tier('Film.2020.2160p.TR.x265'), 2, 'co název neuvádí, to se nepočítá');
   } finally {
     L.configure({ primary: 'cs', secondary: 'en' });
   }

@@ -139,7 +139,6 @@ const S = {
   lib: { q: '', app: lsGet('lib.app', ''), tier: '', status: '', watched: false, desync: false, unverified: false, wrong: false, sort: lsGet('lib.sort', { key: 'tier', dir: 1 }), limit: 200 },
   backups: null,
   grabbing: {},          // návrh → guid kandidáta, jehož schválení z tohohle okna ještě běží
-  bkDraft: {},           // rozepsaná retence záloh (nepřepisovat při obnovení)
   logLevel: 'all',
   logQ: '',
   act: { f: lsGet('act.f', 'all'), q: '', open: new Set(), limit: 60 },
@@ -687,7 +686,6 @@ function renderLibrary(full = true) {
         </div>
       </div>
       <div class="stats" id="lib-stats"></div>
-      <div class="dist" id="lib-dist"></div>
       <div class="listen" id="lib-listen" hidden></div>
       <div class="toolbar" style="margin-bottom:12px">
         <label class="search"><span class="sr-only">${t('common.search')}</span>${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${t('library.searchPlaceholder')}" value="${esc(L.q)}"></label>
@@ -732,7 +730,6 @@ function renderLibrary(full = true) {
     </div>
     <div class="attn" role="group" aria-label="${t('library.attnLabel')}">${attn.filter((x) => x[3] || x[1]).map(([act, on, label, n, cls]) => `<button type="button" class="attn-chip ${cls}" data-act="${act}" aria-pressed="${Boolean(on)}">${esc(label)} <b>${n}</b></button>`).join('')}
       <span class="muted small attn-sync" title="${esc(sc.checking ? t('library.measuringNow', { name: sc.checking }) : sc.enabled === false ? t('library.stat.syncOff') : t('library.stat.syncInfo', LP))}">${measurable ? t('library.stat.measured', { n: measured, total: measurable }) : ''}</span></div>`;
-  $('#lib-dist').innerHTML = '';
   $$('#lib-table th[data-sort]').forEach((th) => {
     th.innerHTML = th.textContent.replace(/[↑↓]/g, '').trim() + (L.sort.key === th.dataset.sort ? ` <span class="arrow">${L.sort.dir > 0 ? '↑' : '↓'}</span>` : '');
     th.setAttribute('aria-sort', L.sort.key === th.dataset.sort ? (L.sort.dir > 0 ? 'ascending' : 'descending') : 'none');
@@ -805,7 +802,9 @@ function renderDrawer() {
   const d = $('#drawer');
   const it = S.items.find((x) => x.key === S.drawer);
   if (!S.drawer || !it) { closeDrawer(); return; }
-  const focused = document.activeElement?.dataset?.act;
+  // Celá sada data-* atributů: data-act sdílí všechna tlačítka skupiny, fokus by přeskočil na první z nich
+  const focused = Object.entries(document.activeElement?.dataset || {})
+    .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}="${CSS.escape(v)}"]`).join('');
   const c = it.current;
   const lr = it.lastResult;
   const w = it.watch;
@@ -885,7 +884,7 @@ function renderDrawer() {
           : `<button class="btn ghost danger" data-act="ignore" data-key="${esc(it.key)}">${icon('ban')}${t('drawer.ignore')}</button>`}
       </div>
     </div>`;
-  if (focused) $(`[data-act="${focused}"]`, d)?.focus();
+  if (focused) $(focused, d)?.focus();
 }
 function syncSection(it) {
   const sy = it.sync;
@@ -1277,9 +1276,6 @@ function backupCard(b) {
 function renderBackups() {
   const o = S.backups;
   if (!o) return;
-  const days = S.bkDraft.days ?? o.keepBackupDays;
-  const maxGB = S.bkDraft.maxGB ?? o.maxBackupGB;
-  const delVer = S.bkDraft.delVer ?? o.deleteVerified;
   const shared = o.size - o.exclusive;
   const toReview = o.backups.filter((b) => b.check?.status === 'review');
   const rest = o.backups.filter((b) => b.check?.status !== 'review');
@@ -1308,34 +1304,7 @@ function renderBackups() {
 async function loadBackups(force = false) {
   const o = await api('GET', 'backups');
   S.backups = o;
-  // Rozepsanou retenci nepřekreslovat (přišel by fokus i rozepsané číslo)
-  const editing = ['bk-days', 'bk-max'].includes(document.activeElement?.id);
-  if ((changed('backups', o) || force) && !editing) renderBackups();
-}
-
-async function saveRetention(btn) {
-  const o = S.backups;
-  const body = { keepBackupDays: Number(S.bkDraft.days ?? o.keepBackupDays), maxBackupGB: Number(S.bkDraft.maxGB ?? o.maxBackupGB), deleteVerified: Boolean(S.bkDraft.delVer ?? o.deleteVerified) };
-  // Prázdné pole by bylo Number('') = 0 = "smazat hned"
-  if ([S.bkDraft.days, S.bkDraft.maxGB].some((v) => String(v ?? 'x').trim() === '')
-    || ![body.keepBackupDays, body.maxBackupGB].every((n) => Number.isFinite(n) && n >= 0)) return toast(t('err.nonNegative'), { error: true });
-  return busy(btn, async () => {
-    const { removed } = await api('POST', 'backups/retention', { ...body, dryRun: true });
-    if (removed.length) {
-      const free = removed.reduce((s, r) => s + r.exclusive, 0);
-      const ok = await confirmDialog({
-        title: t('confirm.retention.title', { count: removed.length }),
-        text: t('confirm.retention.text', { list: removed.map((r) => `${r.label} (${{ age: t('confirm.retention.older'), verified: t('confirm.retention.verified'), size: t('confirm.retention.overLimit') }[r.why]})`).join(', '), size: free ? gb(free) : '0 GB' }),
-        ok: t('confirm.retention.ok'), danger: true,
-      });
-      if (!ok) return;
-    }
-    const r = await api('POST', 'backups/retention', body);
-    if (S.settings) S.settings.settings = r.settings;
-    S.bkDraft = {};
-    toast(r.removed.length ? t('toast.retentionDeleted', { count: r.removed.length }) : t('toast.retentionSaved'));
-    await loadBackups(true);
-  });
+  if (changed('backups', o) || force) renderBackups();
 }
 
 // ===================================================================================
@@ -2336,7 +2305,6 @@ async function act(btn, e) {
       renderSettings();
     }, t('common.testing'));
     case 'bkrefresh': return busy(btn, () => loadBackups(true), '');
-    case 'bkretention': return saveRetention(btn);
     case 'bkverify': return busy(btn, async () => {
       const r = await api('POST', `backups/${encodeURIComponent(d.id)}/verify`);
       toast(r.removed?.some((x) => x.id === d.id) ? t('toast.verifyDeleted')

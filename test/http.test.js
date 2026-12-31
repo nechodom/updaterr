@@ -12,6 +12,10 @@ test('kandidát pro web nemá odkazy ke stažení (API klíč Prowlarru) ani int
   assert.strictEqual(c.arr, undefined);
   assert.strictEqual(c.infoUrl, 'https://t/1');
   assert.strictEqual(publicCand(null), null);
+  // Sada epizod: odkazy jsou i u dílů a jejich záložních zdrojů
+  const set = publicCand({ guid: 's', parts: [{ title: 'E01', downloadUrl: 'http://x/1?apikey=SECRET', alts: [{ title: 'E01b', magnetUrl: 'magnet:?xt=y', downloadUrl: 'http://x/2?apikey=SECRET' }] }] });
+  assert.ok(!JSON.stringify(set).includes('SECRET') && !JSON.stringify(set).includes('magnet:'));
+  assert.strictEqual(set.parts[0].alts[0].title, 'E01b');
 });
 
 test('JSON: gzip pro velké odpovědi, ETag a 304 pro nezměněná data', async () => {

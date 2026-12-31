@@ -237,7 +237,7 @@ const seedCell = (c, label) => (usenetDonor(c)
 
 function kindBadge(c) {
   const setChip = c.set ? `<span class="chip">${icon('layers')}${t(c.kind === 'merge' && hasUsenet(c) ? 'kind.set.usenet' : 'kind.set', { count: c.parts?.length || 1 })}</span>` : '';
-  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t('kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
+  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t(c.altAudio ? 'kind.mergeAlt' : 'kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
   if (c.set) return setChip;
   if (c.seasons?.length > 1) return `<span class="chip">${icon('layers')}${t('kind.pack', { from: c.seasons[0], to: c.seasons[c.seasons.length - 1] })}</span>`;
   if (c.kind === 'codec') return `<span class="chip">${icon('zap')}${t('kind.codec')}</span>`;
@@ -728,7 +728,9 @@ function renderDrawer() {
   const d = $('#drawer');
   const it = S.items.find((x) => x.key === S.drawer);
   if (!S.drawer || !it) { closeDrawer(); return; }
-  const focused = document.activeElement?.dataset?.act;
+  // Celá sada data-* atributů: data-act sdílí všechna tlačítka skupiny, fokus by přeskočil na první z nich
+  const focused = Object.entries(document.activeElement?.dataset || {})
+    .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}="${CSS.escape(v)}"]`).join('');
   const c = it.current;
   const lr = it.lastResult;
   const w = it.watch;
@@ -799,7 +801,7 @@ function renderDrawer() {
           : `<button class="btn ghost danger" data-act="ignore" data-key="${esc(it.key)}">${icon('ban')}${t('drawer.ignore')}</button>`}
       </div>
     </div>`;
-  if (focused) $(`[data-act="${focused}"]`, d)?.focus();
+  if (focused) $(focused, d)?.focus();
 }
 function syncSection(it) {
   const sy = it.sync;

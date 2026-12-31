@@ -94,8 +94,20 @@ test('vynucený import, který ještě běží, se nepustí z fronty (úklid by 
   status = 'completed';
   assert.strictEqual(await dl.importRunning(d, { forceImportCmd: 42 }), false);
   assert.strictEqual(await dl.importRunning(d, {}), false);
-  dl.ctx.radarr.get = async () => { throw new Error('404'); };
-  assert.strictEqual(await dl.importRunning(d, { forceImportCmd: 42 }), false);
+  dl.ctx.radarr.get = async () => { throw Object.assign(new Error('404'), { status: 404 }); };
+  assert.strictEqual(await dl.importRunning(d, { forceImportCmd: 42 }), false, 'příkaz zapomenutý po restartu doběhl');
+  dl.ctx.radarr.get = async () => { throw new Error('fetch failed'); };
+  assert.strictEqual(await dl.importRunning(d, { forceImportCmd: 42 }), true, 'výpadek nic neříká – torrent nepouštět');
+});
+
+test('náhradní pokus po selhání sám nestáhne to, co vždy schvaluje člověk', () => {
+  const { retryNeedsApproval } = require('../src/downloads');
+  assert.strictEqual(retryNeedsApproval({ kind: 'upgrade', tier: 3 }, { tier: 3 }), false);
+  assert.strictEqual(retryNeedsApproval({ kind: 'cutmatch' }, { kind: 'upgrade' }), true);
+  assert.strictEqual(retryNeedsApproval({ kind: 'upgrade', otherEdition: true }, { kind: 'upgrade' }), true);
+  assert.strictEqual(retryNeedsApproval({ kind: 'upgrade', worsens: 2 }, {}), true);
+  assert.strictEqual(retryNeedsApproval({ kind: 'cutmatch', otherEdition: true }, { kind: 'cutmatch', otherEdition: true }), false, 'člověk už to schválil');
+  assert.strictEqual(retryNeedsApproval(undefined, {}), false);
 });
 
 test('výpadek qBittorrentu přes 30 min neoznačí stahování za ztracené – nejdřív se ptá qBittorrentu', async () => {

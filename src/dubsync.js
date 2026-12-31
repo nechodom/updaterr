@@ -210,7 +210,11 @@ class DubSync {
       files = await this.files(item);
     } catch (e) {
       this.nextAt = now + 5 * 60e3;
-      if (!isTransient(e)) store.log('warn', I18N.t('sync.checkError', { label, error: e.message }));
+      if (!isTransient(e)) {
+        store.log('warn', I18N.t('sync.checkError', { label, error: e.message }));
+        // Ruční požadavek, který nejde splnit, by jinak každých 10 s blokoval měření všeho ostatního
+        if (this.manual[0]?.key === item.key) this.manual.shift();
+      }
       return;
     }
     const sc = (item.syncCheck ??= { files: {} });
@@ -492,7 +496,8 @@ class DubSync {
       j.message = I18N.t('sync.measuringTrack', { track: trackLabel(d), name: t.name });
       const r = await A.checkSync(T(p, tr.ref), T(p, d), MEASURE_OPTS);
       if (d === tr.primary) primary = r;
-      if (r.ok && Math.abs(r.offsetMs) > FIX_MIN_MS) shifts.push({ track: d, offsetMs: r.offsetMs, matched: r.matched, verify: verifyOpts(r) });
+      // (hranice z nastavení může být nižší – co web hlásí jako posun, to se musí i opravit)
+      if (r.ok && Math.abs(r.offsetMs) > Math.min(FIX_MIN_MS, this.st.syncWarnMs)) shifts.push({ track: d, offsetMs: r.offsetMs, matched: r.matched, verify: verifyOpts(r) });
     }
     if (!primary.ok) throw new Error(I18N.t('sync.cannotMeasure', { reason: primary.reason }));
     const base = { target: t.name, fileId: t.fileId, offsetMs: primary.offsetMs, matched: primary.matched, track: trackLabel(tr.primary), ref: trackLabel(tr.ref) };

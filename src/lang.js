@@ -39,7 +39,10 @@ const label = (code) => LANGS.get(code)?.label || String(code || '?').toUpperCas
 const slotCode = (slot) => (slot === 'pri' ? PRI : slot === 'sec' ? SEC : slot);
 
 const SUB_WORDS = new Set(['sub', 'subs', 'subbed', 'subtitle', 'subtitles', 'titles', 'hardsub', 'hc', 'st', 'forced', 'srt',
+  'softsub', 'softsubs', 'subforced', 'fullsub', 'fullsubs', 'subpack',
   ...LANGS.LANGUAGES.flatMap((l) => l.sub)]);
+// Tyhle znamenají titulky jen před jazykem ("MultiSub CZ SK"); "CZ EN MultiSubs" je zvuk CZ a EN s více titulky
+const SUB_BEFORE = new Set(['multisub', 'multisubs', 'msubs', 'esubs']);
 const DUB_WORDS = new Set(['dub', 'dubbed', 'dubbing', 'audio',
   'dd', 'dd2', 'dd5', 'ddp', 'ddp5', 'ddp7', 'dts', 'ac3', 'aac', 'aac2', 'eac3', 'truehd', 'atmos', 'flac', 'mp3', 'opus',
   ...LANGS.LANGUAGES.flatMap((l) => l.dub)]);
@@ -99,9 +102,12 @@ function tokenize(title) {
     .filter((tok, i, all) => tok !== GROUP || (i > 0 && all[i - 1] !== GROUP));
   // "czsk", "czen", "plen" – dva slepené kódy, z nichž aspoň jeden je hledaný
   const out = [];
-  for (const tok of raw) {
+  // In the name of a film these are words, not two codes: "tren" (train in Spanish, Turkish, Romanian) is no TR + EN,
+  // and "Hunger" no HUN + GER. Six letters are never split there.
+  const end = raw.findIndex((x) => TITLE_END.test(x));
+  for (const [i, tok] of raw.entries()) {
     const half = tok.length / 2;
-    if (!langOf(tok) && (tok.length === 4 || tok.length === 6)) {
+    if (!langOf(tok) && !(i < end && (tok === 'tren' || tok.length === 6)) && (tok.length === 4 || tok.length === 6)) {
       const a = langOf(tok.slice(0, half));
       const b = langOf(tok.slice(half));
       if (a && b && [a, b].some((x) => x === PRI || x === SEC)) { out.push(tok.slice(0, half), tok.slice(half)); continue; }
@@ -122,15 +128,18 @@ function parseReleaseTitle(title) {
   const subs = new Set();
   let multi = false;
   let dual = false;
+  let flagAt = -1; // where the last DUAL / MULTI stands
   const titleEnd = tk.findIndex((x) => TITLE_END.test(x));
 
   for (let i = 0; i < tk.length; i++) {
     const tok = tk[i];
-    if (tok === 'multi' || tok === 'multidub' || tok === 'multiaudio') multi = true;
-    if (tok === 'dual' || tok === 'dualaudio' || tok === '2audio') dual = true;
+    if (tok === 'multi' || tok === 'multidub' || tok === 'multiaudio') { multi = true; flagAt = i; }
+    if (tok === 'dual' || tok === 'dualaudio' || tok === '2audio') { dual = true; flagAt = i; }
     if (SUB_TOKENS.has(tok)) { subs.add(SUB_TOKENS.get(tok)); continue; }
     const lang = langOf(tok);
     if (!lang) continue;
+    // "Pt.2" hned za názvem = Part 2, ne portugalština. "PT 5.1" (počet kanálů) portugalština je.
+    if (tok === 'pt' && i <= titleEnd + 1 && /^(\d{1,2}|i{1,3}|iv|v)$/.test(tk[i + 1] || '') && !/^\d$/.test(tk[i + 2] || '')) continue;
 
     // Dopředu: přes řetěz jazyků ("cz en titulky", "cz sk dabing") až k prvnímu ne-jazykovému slovu
     // (řetěz končí i na hranici skupiny)
@@ -153,12 +162,13 @@ function parseReleaseTitle(title) {
     let kind = 'audio';
     if (after && SUB_WORDS.has(after)) kind = 'sub';
     else if (after && DUB_WORDS.has(after)) kind = 'audio';
-    else if (before && SUB_WORDS.has(before)) kind = 'sub';
+    else if (before && (SUB_WORDS.has(before) || SUB_BEFORE.has(before))) kind = 'sub';
     (kind === 'sub' ? subs : audio).add(lang);
   }
   // Only behind the title, and only when nothing says which languages DUAL / MULTI are
   const group = tk.slice(Math.max(0, titleEnd)).map((x) => GROUP_LANGS.get(x)).find(Boolean);
-  const byGroup = Boolean(group && titleEnd >= 0 && (multi || dual) && !audio.size && !subs.has(group));
+  // (DUAL / MULTI behind the title too: "Dual" is also the name of a film)
+  const byGroup = Boolean(group && titleEnd >= 0 && flagAt > titleEnd && !audio.size && !subs.has(group));
   if (byGroup) audio.add(group);
   return { audio, subs, multi, dual, byGroup, tokens: tk.filter((x) => x !== GROUP) };
 }
@@ -220,7 +230,8 @@ function tierOf({ pri, sec }, origLang = 'en') {
   return 0;
 }
 
-// Tier of a file with audio in `langs`. Only for files: what a release name leaves out is not known.
+// Tier of a file or a release with audio in `langs`. The original counts only where it is named: what a release
+// name leaves out is not known.
 function fileTier({ pri, sec, langs = [] }, origLang = 'en') {
   const original = ORIGINAL_COUNTS && origLang !== 'other' && origLang !== PRI && langs.includes(origLang);
   return tierOf({ pri, sec: sec || original }, origLang);

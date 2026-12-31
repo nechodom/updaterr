@@ -195,9 +195,6 @@
     "one": "{count} TV season",
     "other": "{count} TV seasons"
   },
-  "library.bulkP": "Check all without {p}",
-  "library.bulkPTitle": "Queues every item without a {p} dub",
-  "library.bulkPS": "All without {p} + {s}",
   "library.syncTitle": "Reload the library from Radarr and Sonarr",
   "library.syncLabel": "Reload library",
   "library.searchPlaceholder": "Search titles…   /",
@@ -797,11 +794,6 @@
     "one": "{count} torrent will be downloaded.",
     "other": "{count} torrents will be downloaded."
   },
-  "confirm.bulk.title": "Check again?",
-  "confirm.bulk.text": "This queues {items} {which}. Searches run one at a time every {sec} s, so it takes about {dur}.",
-  "confirm.bulk.noP": "without a {p} dub",
-  "confirm.bulk.noPS": "without {p} + {s}",
-  "confirm.bulk.ok": "Queue",
   "confirm.syncfix.title": "Fix the dub sync?",
   "confirm.syncfix.text": "{warn} ({lag}). I'll create a new file with the {p} track shifted, measure it again and only if it matches, import it via {app}. The original file is kept as a backup for {days} days. It takes a few minutes.",
   "confirm.syncfix.ok": "Fix",
@@ -844,10 +836,6 @@
   "toast.wantDefault": "Searching for {p} and {s} (default)",
   "toast.ignored": "The item won't be checked anymore",
   "toast.unignored": "No longer ignored",
-  "toast.queued": {
-    "one": "{count} item queued",
-    "other": "{count} items queued"
-  },
   "toast.librarySynced": "Library loaded",
   "toast.langWrong": "The tracks were mislabeled – actually {tier}",
   "toast.langOk": "The track language matches the speech",
@@ -862,11 +850,6 @@
   "toast.keepDays": {
     "one": "The backup will be kept for {count} day",
     "other": "The backup will be kept for {count} days"
-  },
-  "toast.retentionSaved": "Retention saved",
-  "toast.retentionDeleted": {
-    "one": "Retention saved – {count} backup deleted",
-    "other": "Retention saved – {count} backups deleted"
   },
   "toast.testSent": "Test message sent",
   "toast.copied": "Copied",
@@ -884,7 +867,6 @@
   "toast.verifyReview": "Verified – something is worth checking",
   "toast.verified": "Verified",
   "err.server": "Server error (HTTP {status})",
-  "err.nonNegative": "Enter non-negative numbers",
   "codec.none.label": "Don't care",
   "codec.none.help": "default – the video format isn't tracked",
   "codec.hevc.help": "if the file is H.264 or older, the same language and resolution is searched for in H.265 (HEVC) or AV1",

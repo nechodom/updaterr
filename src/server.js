@@ -70,6 +70,7 @@ ctx.nzbget = new NzbgetClient({ url: env.NZBGET_URL, username: env.NZBGET_USERNA
 ctx.notify = new Notifier(ctx, env);
 ctx.inbox = new Inbox(store);
 store.onLog = (entry) => ctx.inbox.fromLog(entry);
+if (store.loadNote) ctx.inbox.fromLog({ level: 'error', msg: store.loadNote }); // stav obnovený ze zálohy / poškozený
 ctx.searcher = new Searcher(ctx);
 ctx.downloads = new Downloads(ctx);
 ctx.merger = new Merger(ctx);
@@ -217,7 +218,7 @@ route('GET', '/api/proposals', () => Object.values(store.s.proposals)
   }))
   .sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || String(b.updatedAt).localeCompare(String(a.updatedAt))));
 route('GET', '/api/downloads', () => allJobs().sort((a, b) => (b.active - a.active) || b.grabbedAt - a.grabbedAt).slice(0, 200)
-  .map((j) => ({ ...j, candidate: publicCand(j.candidate), offerPending: store.s.proposals[j.offerProposalId]?.status === 'pending' })));
+  .map((j) => ({ ...j, candidate: publicCand(j.candidate), ...(j.parts && { parts: j.parts.map(publicCand) }), offerPending: store.s.proposals[j.offerProposalId]?.status === 'pending' })));
 route('GET', '/api/log', () => store.s.log.slice(-400).reverse());
 route('GET', '/api/settings', () => ({ settings: store.settings, defaults: DEFAULT_SETTINGS }));
 // Jazyky, které jde vybrat (názvy si UI přeloží samo přes Intl.DisplayNames), a jazyky textů UI
@@ -278,7 +279,7 @@ route('PUT', '/api/settings', async (req) => {
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy
-  if (retentionKeys() !== backupRetention) ctx.backups.tick();
+  if (!READ_ONLY && retentionKeys() !== backupRetention) ctx.backups.tick(); // v náhledu se zálohy nemažou
   // Zapnuté první stažení: hned si zapamatovat, co teď chybí (to se Updaterru netýká)
   if (!READ_ONLY && [store.settings.firstGrab, store.settings.firstGrabMovies, store.settings.firstGrabSeries].join() !== firstGrabWas) {
     if (store.settings.firstGrab) ctx.firstGrab.poke(0); else ctx.firstGrab.poll().catch(() => {});
@@ -523,7 +524,7 @@ route('POST', '/api/proposals/:id/reject', async (req, { params }) => {
   }
   p.updatedAt = new Date().toISOString();
   store.save();
-  return p;
+  return { ...p, candidates: (p.candidates || []).map(publicCand) };
 });
 
 // Nevhodný donor (sloučení s ním neprošlo) zase povolit
@@ -702,6 +703,9 @@ const server = http.createServer((req, res) => {
 
 // --- Start ------------------------------------------------------------------------
 
+// Nejvýš týden: nad 24,8 dne by časovač Node přetekl a knihovna by se načítala bez přestávky
+const librarySyncMs = () => Math.min(10080, Math.max(5, store.settings.librarySyncMin)) * 60e3;
+
 async function main() {
   if (!ctx.radarr.enabled && !ctx.sonarr.enabled) {
     console.error(I18N.t('server.noArr'));
@@ -732,6 +736,8 @@ async function main() {
   } else {
     store.log('info', I18N.t(ctx.nzbget.enabled ? 'server.qbitNotSetUsenet' : 'server.qbitNotSet'));
   }
+  // The webhook address is not behind the password: without a token anyone who reaches the port can start searches
+  if (env.AUTH_PASSWORD && !env.WEBHOOK_TOKEN) store.log('warn', I18N.t('server.webhookOpen'));
   if (ctx.nzbget.enabled) {
     try {
       ctx.versions.nzbget = await connectWithWait(() => ctx.nzbget.version(), { deadline, onWait: waiting('NZBGet') });
@@ -747,7 +753,7 @@ async function main() {
   setInterval(updatesTick, 3600e3).unref();
   if (READ_ONLY) {
     await syncLibrary(ctx);
-    setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), Math.max(5, store.settings.librarySyncMin) * 60e3);
+    setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), librarySyncMs());
     return;
   }
   if (store.settings.useGpu && speech.available()) checkGpu(I18N.t('server.reason.start')).catch((e) => store.log('warn', I18N.t('server.gpuCheckFailed', { error: e.message })));
@@ -755,7 +761,7 @@ async function main() {
   await syncLibrary(ctx);
   // setTimeout místo setInterval: změna intervalu v Nastavení platí hned od dalšího kola
   const librarySync = () => setTimeout(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)).finally(librarySync),
-    Math.max(5, store.settings.librarySyncMin) * 60e3);
+    librarySyncMs());
   librarySync();
   setInterval(() => ctx.searcher.tick().catch((e) => store.log('error', e.message)), 5_000);
   setInterval(() => ctx.downloads.tick().catch((e) => store.log('error', e.message)), 60_000);

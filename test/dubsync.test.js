@@ -23,6 +23,8 @@ test('syncVerdict – a cut near the end is refused although most points agree',
   assert.strictEqual(A.syncVerdict([...late, anchor(7, 9990, 8), anchor(8, 10000, 8)]).ok, false, 'two weak ones at one place');
   assert.strictEqual(A.syncVerdict([...late, anchor(7, 4000, 8), anchor(8, -9000, 8)]).ok, true, 'weak ones all over are noise');
   assert.strictEqual(A.syncVerdict([...late, anchor(7, 10000, 4), anchor(8, 10000, 4)]).ok, true, 'too weak to count');
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 0), anchor(8, 70, 20)]).ok, true, 'a little off is no cut');
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 0), anchor(8, 200, 20)]).ok, false, 'far off is');
 });
 
 test('syncVerdict – shoda, jiný střih, málo platných míst', () => {

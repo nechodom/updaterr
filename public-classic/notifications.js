@@ -135,6 +135,7 @@
       if (root) {
         S.act.open.add(root.id);
         S.act.q = '';
+        if ($('#act-q')) $('#act-q').value = ''; // pole se při překreslení seznamu nepřepisuje
         S.act.f = 'all';
         showTab('activity');
         for (let i = 0; i < 20; i++) {

@@ -338,7 +338,7 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
 
     if (!isMulti) {
       const lang = L.evaluateRelease(r.title, evalOpts);
-      const tier = L.tierOf(lang, item.origLang);
+      const tier = L.fileTier(lang, item.origLang);
       const verdict = judge(cur, tier, res, st, sc, { vc: C.codecOfTitle(r.title), want: wantCodec, langs: want });
       if (!verdict) { stats.notBetter++; continue; }
       const warnings = verdict.warnings;
@@ -372,7 +372,7 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
     let worsens = 0;
     for (const s of seasons) {
       const lang = langFor(s);
-      const tier = L.tierOf(lang, item.origLang);
+      const tier = L.fileTier(lang, item.origLang);
       seasonTiers[s] = tier;
       const sib = seasonItems[s];
       if (!sib) continue; // série, kterou v knihovně nemáme – v balíku je navíc
@@ -501,8 +501,8 @@ function cutMatchCandidate(item, b, d, { need, haveSlot, curCut, conf, st }) {
   warnings.push(t('search.cut.warnByTitle'));
   if (Number(b.r.seeders) < st.minSeeders * 3) warnings.push(t('search.warn.lowSeeds'));
   if (!D.isUsenet(d.r) && Number(d.r.seeders) < st.minSeeders * 3) warnings.push(t('search.cut.warnDonorSeeds'));
-  const c = makeCandidate(b.r, { lang, tier: L.tierOf(lang, item.origLang), res: b.res, kind: 'cutmatch', warnings });
-  c.baseTier = L.tierOf(b.lang, item.origLang);
+  const c = makeCandidate(b.r, { lang, tier: L.fileTier(lang, item.origLang), res: b.res, kind: 'cutmatch', warnings });
+  c.baseTier = L.fileTier(b.lang, item.origLang);
   c.baseSize = c.size;
   c.size += d.r.size || 0;
   if (!D.isUsenet(d.r)) c.seeders = c.seeders == null ? Number(d.r.seeders) || 0 : Math.min(c.seeders, Number(d.r.seeders) || 0);
@@ -596,7 +596,7 @@ function evaluateEpisodeSet(item, releases, ctx, { episodes, files }) {
     const res = releaseRes(r);
     if ((r.size || 0) / 1024 ** 3 / eps.length > st.maxEpisodeSizeGB) continue;
     const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: isLocalIndexer(r.indexer, st) });
-    opts.push({ r, res, lang, tier: L.tierOf(lang, item.origLang), ids: eps.map((e) => e.id), nums: eps.map((e) => e.episodeNumber) });
+    opts.push({ r, res, lang, tier: L.fileTier(lang, item.origLang), ids: eps.map((e) => e.id), nums: eps.map((e) => e.episodeNumber) });
   }
   if (!opts.length) return null;
 
@@ -960,7 +960,8 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
 
   const label = itemLabel(item);
   const groupProposal = item.app === 'sonarr' ? upsertGroupProposal(ctx, item, multi, { reason, silent }) : null;
-  const existing = Object.values(store.s.proposals).find((p) => p.itemKey === item.key && !p.groupKey && p.status === 'pending');
+  // (ne návrh prvního stažení, firstgrab.js: web ho neukazuje, upgrade by v něm zmizel)
+  const existing = Object.values(store.s.proposals).find((p) => p.itemKey === item.key && !p.groupKey && !p.first && p.status === 'pending');
 
   if (!top.length) {
     if (existing) {

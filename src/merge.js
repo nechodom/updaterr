@@ -1106,7 +1106,8 @@ class Merger {
     const prior = j.doneResults || [];
     let targets = await this.targets(j);
     if (batch) {
-      const earlier = new Set(j.parts.filter((x) => x.attempted).flatMap((x) => x.episodes || []));
+      // (se stavem: dávka, kterou přerušil restart nebo výpadek, se zpracuje znovu – není „dřívější“)
+      const earlier = new Set(j.parts.filter((x) => x.attempted && x.state).flatMap((x) => x.episodes || []));
       for (const x of batch) x.attempted = true;
       const last = !j.parts.some((x) => !x.state && !x.attempted); // po téhle dávce už se nic nestahuje
       const eps = new Set(batch.flatMap((x) => x.episodes || []));
@@ -1161,6 +1162,7 @@ class Merger {
       try {
         results.push({ ok: true, part, ...(await this.mergeOne(j, t, donor.path, donor.part)) });
       } catch (e) {
+        if (isTransient(e)) throw e; // výpadek Radarru/Sonarru není chyba donoru – tick() to zkusí znovu
         results.push({ ok: false, part, target: name, reason: e.message, donor: Boolean(e.donor), mismatch: Boolean(e.mismatch), code: e.code || null, lengthMin: e.lengthMin ?? null });
       }
       j.results = mergeResults(prior, results);
@@ -1196,7 +1198,7 @@ class Merger {
         if (backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
         j.beside.push(Sidecars.keep(r.path, j.backupDir, r));
       } catch (e) {
-        j.backupUntil = Date.now() + 86400e3;
+        j.backupUntil ||= Date.now() + 86400e3; // u sady tam už můžou být originály z dřívější dávky s delší lhůtou
         return this.fail(j, I18N.t('common.backupAbort', { error: e.message }));
       }
     }
@@ -1257,7 +1259,7 @@ class Merger {
   // Výsledek dávky sady na jednotlivých torrentech: neprošla žádná jeho epizoda → failed, jinak processed
   markBatch(j, batch, results) {
     for (const x of batch) {
-      if (x.state) continue; // vynechaný (dropPart)
+      if (x.state || !x.attempted) continue; // vynechaný (dropPart), nebo už jeho záložní zdroj, který se teprve stahuje
       const mine = results.filter((r) => r.part === j.parts.indexOf(x));
       if (mine.length && mine.every((r) => !r.ok)) {
         x.state = 'failed';
@@ -1281,6 +1283,9 @@ class Merger {
     const all = j.doneResults;
     if (all.some((r) => r.ok)) return this.finishBatches(j);
     if (!all.length) {
+      // Žádný díl neprošel (bez videa, bez záložního zdroje): to není „stopu už má“
+      const lost = j.parts.filter((x) => x.state === 'failed').at(-1);
+      if (lost && !j.parts.some((x) => x.state === 'processed')) return this.fail(j, lost.reason, { remember: false });
       await this.cleanup(j, { deleteTorrent: st.mergeDeleteDonor });
       j.active = false;
       j.state = 'done';
@@ -1325,6 +1330,7 @@ class Merger {
       try {
         stays = await this.dispose(j, { ...x, hash: null });
       } catch (e) {
+        stays = !D.isUsenet(x); // torrent možná zůstal → soubory mu nechat
         this.ctx.store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
       }
       if (x.dir && !stays) fs.rmSync(x.dir, { recursive: true, force: true });
@@ -1517,7 +1523,11 @@ class Merger {
       '--track-name', `${dTid}:${keptName || trackName(need)}${st.mergeCredit ? ' (By: Updaterr)' : ''}`,
       '--default-track-flag', `${dTid}:${makeDefault ? 1 : 0}`,
       donorPath);
-    const trimmed = await this.trimDonor(args, { tp, sync, donorPath, dTid, track, work: `${out}.dub.mka` });
+    // A track that could not be cut is merged whole: a longer file does less harm than no dub
+    const trimmed = await this.trimDonor(args, { tp, sync, donorPath, dTid, track, work: `${out}.dub.mka` }).catch((e) => {
+      this.log(j, 'warn', I18N.t('merge.trimFailed', { error: e.message }));
+      return args;
+    });
     try {
       await A.run('mkvmerge', trimmed, { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
     } finally {
@@ -1640,6 +1650,7 @@ class Merger {
       try {
         if (await this.dispose(j, x, { remove: deleteTorrent })) stays = true;
       } catch (e) {
+        if (!D.isUsenet(x)) stays = true; // torrent možná zůstal → pracovní složku s jeho soubory nechat
         if (deleteTorrent) this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message }));
       }
     }

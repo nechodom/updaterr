@@ -47,10 +47,12 @@ test('episodes: each file goes to the file its episode has now', async (t) => {
   for (const n of [1, 2]) { put(`Show - S01E0${n}.mkv`); put(`Show - S01E0${n}.tr.srt`, `sub ${n}`); }
   const beside = [1, 2].map((n) => S.keep(path.join(film, `Show - S01E0${n}.mkv`), backup, { episodeIds: [100 + n] }));
   for (const n of [1, 2]) fs.rmSync(path.join(film, `Show - S01E0${n}.tr.srt`));
-  const client = { get: async (p) => (p === '/episode' ? [{ id: 101, episodeFileId: 9 }, { id: 102, episodeFileId: 8 }]
+  const asked = [];
+  const client = { get: async (p) => (asked.push(p), p === '/episode' ? [{ id: 101, episodeFileId: 9 }, { id: 102, episodeFileId: 8 }]
     : [{ id: 8, path: path.join(film, 'Show - S01E02.mkv') }, { id: 9, path: path.join(film, 'Show - S01E01.mkv') }]) };
   await S.putBack(ctx, { app: 'sonarr', arrId: 1, backupDir: backup, beside, importAt: 0 }, client);
   for (const n of [1, 2]) assert.strictEqual(fs.readFileSync(path.join(film, `Show - S01E0${n}.tr.srt`), 'utf8'), `sub ${n}`);
+  assert.deepStrictEqual(asked, ['/episode', '/episodefile'], 'the lists of the series are read once, not per episode');
 });
 
 test('when the new file is unknown they stay in the backup and the log says so', async (t) => {
@@ -74,6 +76,12 @@ test('the name of the release is given back at once, so that the server does not
   await S.putBack(ctx, j, client, 1002);
   assert.strictEqual(puts.length, 1, 'once');
   assert.deepStrictEqual(log, []);
+
+  j.beside = [{ ...kept, suffixes: [], named: false }];
+  client.put = async () => ({ ...now, sceneName: null });
+  await S.putBack(ctx, j, client);
+  assert.ok(log[0][0] === 'warn' && log[0][1].includes('Film.2020.1080p.WEB-DL-GRP'), 'the server kept the old name without an error');
+  log.length = 0;
 
   j.beside = [{ ...kept, suffixes: [], named: false }];
   client.put = async () => { throw new Error('nope'); };

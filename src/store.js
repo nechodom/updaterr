@@ -97,7 +97,7 @@ const DEFAULT_SETTINGS = {
 // Meze nastavení (stejné jako ve webu) – 0 tam, kde znamená nesmysl: stallHours 0 = každé stahování je hned
 // "mrtvé", qbitStallMin 0 = zastavit všechno, co zrovna nemá spojení, searchIntervalSec 0 = zahltit indexery
 const SETTING_LIMITS = {
-  searchIntervalSec: [10], maxSearchesPerDay: [1], recheckDays: [1], watchIntervalDays: [1], librarySyncMin: [5],
+  searchIntervalSec: [10], maxSearchesPerDay: [1], recheckDays: [1], watchIntervalDays: [1], librarySyncMin: [5, 10080],
   maxMovieSizeGB: [1], maxEpisodeSizeGB: [0.5], candidatesPerProposal: [1, 20], maxEpisodeSetParts: [2],
   autoMinSeeders: [1], stallHours: [1], maxRetries: [1, 10], qbitStallMin: [5], qbitStallRetryMin: [15],
   mergeMaxDonorGB: [1], mergeMaxOffsetSec: [1, 600], syncCheckPauseSec: [10], syncWarnMs: [20],
@@ -183,6 +183,7 @@ class Store {
       // Nastavená proměnná prostředí (STAGING_DIR*) má přednost před uloženou hodnotou
       for (const [k, name] of Object.entries(ENV_ONLY)) if (env[name]) this.state.settings[k] = env[name];
     }
+    this.loadNote = note; // server ji pošle i do zvonku: v tuhle chvíli log ještě nikdo neposlouchá
     if (note) this.log('error', note);
   }
 
@@ -258,7 +259,7 @@ class Store {
   flush() {
     clearTimeout(this.timer);
     this.timer = null;
-    const tmp = this.file + '.tmp';
+    const tmp = this.file + '.tmp-exit'; // vlastní soubor: do .tmp může ještě dobíhat asynchronní zápis
     const fd = fs.openSync(tmp, 'w');
     try {
       fs.writeSync(fd, JSON.stringify(this.state));

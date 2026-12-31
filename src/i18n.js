@@ -44,6 +44,5 @@ function langName(code, loc = current) {
 }
 
 const fmtDate = (d, loc = current) => new Date(d).toLocaleDateString(loc);
-const fmtDateTime = (d, loc = current) => new Date(d).toLocaleString(loc);
 
-module.exports = { t, setLocale, locale, resolveLocale, langName, fmtDate, fmtDateTime, LOCALES };
+module.exports = { t, setLocale, locale, resolveLocale, langName, fmtDate, LOCALES };

@@ -228,6 +228,11 @@ z jiného filmu byla odmítnuta.
 - **Jiné verze filmu** (Extended, Director's Cut…) se poznají z názvů a napřed se zkouší donory se stejnou verzí.
   Když dabing existuje jen k jiné verzi, návrh *Verze k CZ dabingu* stáhne tu verzi a pak do ní dabing přidá.
   Nikdy automaticky.
+- **Filmy v jiných jazycích**: s volbou *Originál se počítá jako druhý jazyk* (Nastavení → Jazyky, nebo
+  `ORIGINAL_COUNTS=true`) dostane korejský film s korejskou stopou dabing, i když nemá angličtinu.
+- **Co patří ke starému souboru, zůstane**: titulky a další soubory vedle videa, které Radarr/Sonarr mažou spolu
+  s ním, se vrátí k novému souboru, stejně jako název releasu, podle kterého soubor hodnotí. Bez něj by mohly
+  stáhnout originál znovu.
 - **Nevhodné donory se pamatují** (podle hashe a názvu), jsou vidět v detailu položky a jde je odblokovat nebo
   zkusit znovu z návrhu.
 - **Poškozený nebo useknutý soubor** (výrazně kratší než film) dabing nedostane; nabídne se výměna celého souboru

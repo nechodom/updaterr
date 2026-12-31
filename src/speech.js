@@ -95,12 +95,12 @@ async function detectStream(file, streamIndex, { duration, startTime = 0, gpu = 
       await run('ffmpeg', ['-v', 'error', '-y', '-ss', String(at), '-t', String(SEGMENT_SEC), '-i', file,
         '-map', `0:${streamIndex}`, '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', tmp]);
       const out = await whisper(['-m', modelPath(model), '--vad', '--vad-model', VAD_MODEL, '-l', 'auto', '-dl', '-t', String(THREADS), '-f', tmp], { gpu });
-      samples.push({ at: Math.round(at), ...parseWhisper(out) });
+      samples.push(parseWhisper(out));
     }
   } finally {
     fs.rmSync(tmp, { force: true });
   }
-  return { ...vote(samples), raw: samples };
+  return vote(samples);
 }
 
 /**

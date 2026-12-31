@@ -41,23 +41,26 @@ function keep(file, backupDir, { episodeIds = null, sceneName = null } = {}) {
 }
 
 // The file the server has now
-async function currentFile(client, j, kept) {
+// `seen` holds the lists of the series for one putBack(): a season is many files of the same series
+async function currentFile(client, j, kept, seen) {
   if (j.app === 'radarr') return (await client.get(`/movie/${j.arrId}`))?.movieFile || null;
-  const eps = await client.get('/episode', { seriesId: j.arrId });
-  const id = eps.find((e) => kept.episodeIds?.includes(e.id) && e.episodeFileId)?.episodeFileId;
-  const files = id ? await client.get('/episodefile', { seriesId: j.arrId }) : [];
-  return files.find((f) => f.id === id) || null;
+  seen.eps ??= await client.get('/episode', { seriesId: j.arrId });
+  const id = seen.eps.find((e) => kept.episodeIds?.includes(e.id) && e.episodeFileId)?.episodeFileId;
+  if (id) seen.files ??= await client.get('/episodefile', { seriesId: j.arrId });
+  return (id && seen.files.find((f) => f.id === id)) || null;
 }
 
-async function restoreNames(ctx, j, client) {
+async function restoreNames(ctx, j, client, seen) {
   for (const k of (j.beside || []).filter((x) => x.sceneName && !x.named)) {
     k.named = true;
     try {
-      const file = await currentFile(client, j, k);
+      const file = await currentFile(client, j, k, seen);
       if (!file) throw new Error(I18N.t('merge.beside.noFile'));
       if (file.sceneName === k.sceneName) continue;
       const kind = j.app === 'radarr' ? 'moviefile' : 'episodefile';
-      await client.put(`/${kind}/${file.id}`, { ...await client.get(`/${kind}/${file.id}`), sceneName: k.sceneName });
+      const saved = await client.put(`/${kind}/${file.id}`, { ...await client.get(`/${kind}/${file.id}`), sceneName: k.sceneName });
+      // Radarr/Sonarr quietly keep the old name when the new one doesn't look like a release name to them
+      if (saved && saved.sceneName !== k.sceneName) throw new Error(I18N.t('merge.beside.nameIgnored'));
     } catch (e) {
       ctx.store.log('warn', I18N.t('merge.beside.nameFailed', { label: j.label, name: k.sceneName, error: e.message }));
     }
@@ -66,14 +69,15 @@ async function restoreNames(ctx, j, client) {
 
 // After the import. What is there already stays as it is. Returns false while it is too early.
 async function putBack(ctx, j, client, now = Date.now()) {
-  await restoreNames(ctx, j, client); // at once: the next check for upgrades can come any minute
+  const seen = {};
+  await restoreNames(ctx, j, client, seen); // at once: the next check for upgrades can come any minute
   const list = (j.beside || []).filter((k) => k.suffixes.length);
   if (!list.length) return true;
   if (now - (j.importAt || 0) < SETTLE_MS) return false;
   const back = [];
   for (const k of list) {
     try {
-      const file = (await currentFile(client, j, k))?.path;
+      const file = (await currentFile(client, j, k, seen))?.path;
       if (!file) throw new Error(I18N.t('merge.beside.noFile'));
       const to = file.slice(0, -path.extname(file).length);
       for (const s of k.suffixes) if (!fs.existsSync(to + s) && copy(path.join(j.backupDir, k.stem + s), to + s)) back.push(stem(file) + s);

@@ -80,6 +80,8 @@ async function checkFile(file, origLang, opts = {}) {
       used: r.lang, corrected: r.corrected, ...(r.doubtful ? { doubtful: true } : {}),
     });
   }
+  // Stopy, na které poslech už nedošel, platí podle značky – jinak by z položky zmizel třeba dabing v páté stopě
+  for (const t of p.audio.slice(S.MAX_TRACKS)) tracks.push({ index: t.index, title: t.title || '', tag: t.lang || null, detected: null, used: t.lang || null, corrected: false });
   const used = tracks.map((t) => t.used).filter(Boolean);
   const tier = L.fileTier({ pri: used.includes(L.primary()), sec: used.includes(L.secondary()), langs: used }, origLang);
   return { id: file.id, name: file.path.split('/').pop(), tier, tracks, audio: used.map(tagOut).join('/') || '?' };
@@ -223,7 +225,7 @@ class LangChecker {
 
   async tick() {
     const { store, searcher } = this.ctx;
-    if (this.running || this.current || searcher.busy || !S.available()) return;
+    if (this.running || this.current || searcher.busy || !S.available() || this.retryAt > Date.now()) return;
     const p = store.settings.verifySpeech && Object.values(store.s.proposals).find((x) => x.status === 'pending' && !x.groupKey
       && store.s.items[x.itemKey] && needsCheck(this.ctx, store.s.items[x.itemKey])
       && !this.ctx.busyKeys().has(x.itemKey));
@@ -255,6 +257,8 @@ class LangChecker {
       }
       if (entry && r.langCheck?.corrected) this.queue.corrected++;
     } catch (e) {
+      // Výpadek Radarru/Sonarru není chyba souboru: položku nechat ve frontě a chvíli počkat
+      if (require('./merge').isTransient(e)) { entry = null; this.retryAt = Date.now() + 5 * 60e3; return; }
       // ať se to nezkouší pořád dokola – poznamenat neúspěch k souborům
       item.langCheck = { fileIds: item.current.fileIds, at: new Date().toISOString(), error: e.message, corrected: false };
       store.log('warn', I18N.t('search.langCheckFailed', { label: item.title, error: e.message }));

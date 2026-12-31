@@ -28,7 +28,11 @@ function send(res, code, data) {
 }
 
 // Kandidát pro web: bez odkazů ke stažení (obsahují API klíč Prowlarru) a interních dat Radarru/Sonarru
-const publicCand = (c) => c && { ...c, downloadUrl: undefined, magnetUrl: undefined, arr: undefined, arrRejections: undefined };
+// Sada epizod nese odkazy i u každého dílu (parts) a u jeho záložních zdrojů (alts).
+const publicCand = (c) => c && {
+  ...c, downloadUrl: undefined, magnetUrl: undefined, arr: undefined, arrRejections: undefined,
+  ...(c.parts && { parts: c.parts.map(publicCand) }), ...(c.alts && { alts: c.alts.map(publicCand) }),
+};
 
 // Ochrana proti CSRF: změny (POST/PUT/DELETE na /api/*) jen ze stejného webu. Cizí stránka by jinak mohla
 // v prohlížeči přihlášeného uživatele (Basic auth se posílá sama) spustit stahování nebo mazání záloh.

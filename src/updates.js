@@ -146,7 +146,7 @@ class Updates {
       kind: 'update', level: 'info', key: `u:new:${latest.version}`,
       title: I18N.t('updates.inbox.newTitle', { version: latest.version }),
       text: I18N.t('updates.inbox.newText', { current: this.current, changes: hl.flatMap((s) => s.items).slice(0, 3).join(' · ') }).trim(),
-      link: { whatsnew: true },
+      link: { whatsnew: true, tab: 'settings' }, // původní web „Co je nového“ nemá, otevře aspoň Nastavení
     });
     const { notify, store } = this.ctx;
     if (this.quiet || !notify?.enabled || store.settings.notifyUpdates === false) return;
@@ -169,7 +169,7 @@ class Updates {
       kind: 'update', level: 'ok', key: `u:ran:${this.current}`,
       title: I18N.t('updates.inbox.updatedTitle', { version: this.current }),
       text: highlights(mine?.body).flatMap((s) => s.items).slice(0, 3).join(' · ') || I18N.t('updates.inbox.updatedText', { prev }),
-      link: { whatsnew: true },
+      link: { whatsnew: true, tab: 'settings' }, // původní web „Co je nového“ nemá, otevře aspoň Nastavení
     });
   }
 

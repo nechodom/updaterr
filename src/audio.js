@@ -381,7 +381,8 @@ function syncVerdict(results, { anchors = results.length, minZ = 7, toleranceMs 
   const agree = valid.filter((r) => Math.abs(r.offsetMs - median) <= toleranceMs);
   // Most of the film can fit and the rest still be out of sync: a cut near the end leaves 6 of 8 points in
   // agreement. A clear match somewhere else, or two weaker ones at the same place, is no measuring error.
-  const apart = valid.filter((r) => !agree.includes(r));
+  // Only far away: a point a little off is let through as before, the check of the result allows 80 ms too
+  const apart = valid.filter((r) => Math.abs(r.offsetMs - median) > toleranceMs * 3);
   const cut = apart.some((r) => r.z >= CLEAR_Z || apart.some((o) => o !== r && Math.abs(o.offsetMs - r.offsetMs) <= toleranceMs));
   if (agree.length < minValid || cut) {
     const spread = sorted[sorted.length - 1] - sorted[0];

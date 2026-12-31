@@ -35,8 +35,8 @@ test('části názvu s vlastním jazykem', () => {
     { text: 'S03-S06 (EN)', seasons: [3, 4, 5, 6] },
   ]);
   // "(CZ/EN)" se nedělí
-  assert.deepStrictEqual(S.seasonCoverage('Mr. Robot S01-S04 (CZ/EN)[1080p]').segments, []);
-  assert.deepStrictEqual(S.seasonCoverage('Dark S01-S03 (CZ/EN) + Extras').segments, []);
+  assert.strictEqual(S.seasonSegments('Mr. Robot S01-S04 (CZ/EN)[1080p]').length, 1);
+  assert.strictEqual(S.seasonSegments('Dark S01-S03 (CZ/EN) + Extras').length, 1);
   assert.strictEqual(S.formatSeasons([1, 2, 3]), '01.–03.');
   assert.strictEqual(S.formatSeasons([1, 3]), '01., 03.');
   assert.strictEqual(S.formatSeasons([2]), '02.');

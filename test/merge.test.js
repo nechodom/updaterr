@@ -1257,3 +1257,52 @@ test('a dub that runs on after the picture is cut there, and the other arguments
     Object.assign(A, { run, probe });
   }
 });
+
+// Sada epizod po dávkách: díl, který se nezpracoval, nesmí skončit jako hotový (a jeho torrent smazaný)
+function batchFixture(t) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'updaterr-batch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const deleted = [];
+  const store = {
+    settings: { ...DEFAULT_SETTINGS, stagingDir: dir, mergeDeleteDonor: true },
+    s: { merges: {}, proposals: {}, items: {}, ignoredGuids: {}, badDonors: {}, badDonorsBackfilled: true, mismatchUnblocked: true, retimeUnblocked: true },
+    save() {}, log() {},
+  };
+  const qbit = { enabled: true, byTag: async (tag) => ({ hash: `h-${tag}`, progress: 1 }), delete: async (h) => deleted.push(h), deleteTags: async () => {}, add: async () => {}, byHashes: async () => [] };
+  const m = new Merger({ store, qbit, notify: { download: async () => {} } });
+  const part = (n, extra = {}) => ({ guid: `g${n}`, title: `e${n}`, episodes: [n], tag: `t${n}`, dir: path.join(dir, 'j', 'donor', String(n)), complete: true, added: true, alts: [], ...extra });
+  const job = (parts) => ({ id: 'j', label: 'Seriál S01', app: 'sonarr', season: 1, need: 'cs', dir: path.join(dir, 'j'), parts, active: true, state: 'ready', prev: {}, itemKey: 'k' });
+  return { m, deleted, part, job };
+}
+
+test('sada: dávka přerušená restartem se zpracuje znovu, torrenty se nesmažou nesloučené', async (t) => {
+  const { m, deleted, part, job } = batchFixture(t);
+  const j = job([part(1, { attempted: true }), part(2, { attempted: true })]); // attempted už z prvního, přerušeného pokusu
+  m.targets = async () => [1, 2].map((n) => ({ path: `/x/${n}.mkv`, episodeNumbers: [n] }));
+  m.donorFiles = async () => { throw new Error('došlo na donory'); };
+  await assert.rejects(m.process(j), /došlo na donory/);
+  assert.deepStrictEqual(j.parts.map((x) => x.state), [undefined, undefined]);
+  assert.deepStrictEqual(deleted, []);
+});
+
+test('sada: donor bez videa nahradí záložní zdroj a ten se hned nesmaže', async (t) => {
+  const { m, deleted, part, job } = batchFixture(t);
+  const j = job([part(1, { alts: [{ guid: 'a1', title: 'záložní', downloadUrl: 'http://x/a1' }] })]);
+  m.targets = async () => [{ path: '/x/1.mkv', episodeNumbers: [1] }];
+  m.donorFiles = async () => [];
+  await m.process(j);
+  assert.strictEqual(j.state, 'downloading');
+  assert.strictEqual(j.parts[0].title, 'záložní');
+  assert.strictEqual(j.parts[0].state, undefined);
+  assert.ok(deleted.length && deleted.every((h) => h === 'h-t1'), 'smazal se jen původní torrent, ne nově přidaný');
+});
+
+test('sada: když neprojde žádný díl, úloha selže – není to „stopu už má“', async (t) => {
+  const { m, part, job } = batchFixture(t);
+  const j = job([part(1)]);
+  m.targets = async () => [{ path: '/x/1.mkv', episodeNumbers: [1] }];
+  m.donorFiles = async () => [];
+  await m.process(j);
+  assert.strictEqual(j.state, 'failed');
+  assert.strictEqual(j.active, false);
+});

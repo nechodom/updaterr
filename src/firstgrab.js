@@ -191,7 +191,7 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
       const warnings = [];
       if (lang.confidence === 'guess') warnings.push(t('search.warn.releaseGuess'));
       if (lowSeeds(r)) warnings.push(t('search.warn.lowSeeds'));
-      const c = makeCandidate(r, { lang, tier: L.tierOf(lang, item.origLang), res, kind: 'first', warnings });
+      const c = makeCandidate(r, { lang, tier: L.fileTier(lang, item.origLang), res, kind: 'first', warnings });
       c.foreign = foreignLangs(lang.langs, item.origLang);
       if (c.foreign.length) c.notes.push(t('firstgrab.note.foreign', { langs: c.foreign.map((x) => L.label(x)).join(', ') }));
       // Jen jeden z jazyků: druhý přidat stopou z jiného releasu (stejné verze filmu), když takový je a jazyk se hledá
@@ -214,7 +214,7 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
     let shown = null; // jazyk nejslabší stahované série
     for (const s of seasons) {
       const lang = langFor(s);
-      const tier = L.tierOf(lang, item.origLang);
+      const tier = L.fileTier(lang, item.origLang);
       seasonTiers[s] = tier;
       if (!targets.includes(s)) continue;
       if (!shown || tier < shown.tier || (tier === shown.tier && CONF_RANK[lang.confidence] < CONF_RANK[shown.lang.confidence])) shown = { lang, tier };

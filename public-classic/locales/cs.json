@@ -161,6 +161,7 @@
   "proposals.reject": "Nechci",
   "proposals.detail": "Detail",
   "kind.merge": "Přidat {lang} zvuk",
+  "kind.mergeAlt": "Přidat další {lang} stopu",
   "kind.set": {
     "one": "Sada – {count} torrent",
     "few": "Sada – {count} torrenty",
@@ -199,9 +200,6 @@
     "few": "{count} série",
     "other": "{count} sérií"
   },
-  "library.bulkP": "Zkontrolovat vše bez {p}",
-  "library.bulkPTitle": "Zařadí do fronty všechny položky bez {p} dabingu",
-  "library.bulkPS": "Vše bez {p} + {s}",
   "library.syncTitle": "Znovu načíst knihovnu z Radarru a Sonarru",
   "library.syncLabel": "Načíst knihovnu",
   "library.searchPlaceholder": "Hledat název…   /",
@@ -725,11 +723,6 @@
     "few": "Stáhne se {count} torrenty.",
     "other": "Stáhne se {count} torrentů."
   },
-  "confirm.bulk.title": "Zkontrolovat znovu?",
-  "confirm.bulk.text": "Do fronty se zařadí {items} {which}. Hledá se postupně po {sec} s, tedy zhruba {dur}.",
-  "confirm.bulk.noP": "bez {p} dabingu",
-  "confirm.bulk.noPS": "bez {p} + {s}",
-  "confirm.bulk.ok": "Zařadit",
   "confirm.syncfix.title": "Opravit synchronizaci dabingu?",
   "confirm.syncfix.text": "{warn} ({lag}). Vytvořím nový soubor s posunutou {p} stopou, znovu ho změřím a teprve když sedí, naimportuji ho přes {app}. Původní soubor zůstane {days} dní jako záloha. Trvá to pár minut.",
   "confirm.syncfix.ok": "Opravit",
@@ -774,11 +767,6 @@
   "toast.wantDefault": "Hledám {p} i {s} (výchozí)",
   "toast.ignored": "Položka se už nebude kontrolovat",
   "toast.unignored": "Ignorování zrušeno",
-  "toast.queued": {
-    "one": "{count} položka zařazena",
-    "few": "{count} položky zařazeny",
-    "other": "{count} položek zařazeno"
-  },
   "toast.librarySynced": "Knihovna načtena",
   "toast.langWrong": "Stopy byly chybně označené – ve skutečnosti {tier}",
   "toast.langOk": "Jazyk stop odpovídá řeči",
