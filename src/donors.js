@@ -38,8 +38,10 @@ const ageDays = (r) => Math.round(r.ageHours != null ? r.ageHours / 24 : r.age |
 const ageText = (x) => (x.ageDays == null ? t('donor.usenet') : t('donor.usenetAge', { count: x.ageDays }));
 // "12 seeders", for a Usenet donor its age instead
 const aliveText = (x) => (x.seeders == null && isUsenet(x) ? ageText(x) : t('notify.seeders', { n: x.seeders ?? '?' }));
-// The same for a candidate of a proposal. Whole-file replacements keep the text they always had.
-const candidateAlive = (c) => (c.kind === 'merge' ? aliveText(c) : t('notify.seeders', { n: c.seeders ?? '?' }));
+// A candidate with a Usenet donor and no torrent at all (usenetDonor() in the web): it shows its age instead of seeders
+const usenetDonor = (c) => c.seeders == null && ((c.kind === 'merge' && isUsenet(c)) || isUsenet(c.donor));
+// aliveText() for a candidate of a proposal. Whole-file replacements keep the text they always had.
+const candidateAlive = (c) => (usenetDonor(c) ? ageText(c) : t('notify.seeders', { n: c.seeders ?? '?' }));
 // Texts about a set speak of torrents; with Usenet in it they speak of releases ("….usenet" in the locales)
 const setKey = (key, parts) => ((parts || []).some(isUsenet) ? `${key}.usenet` : key);
 
@@ -113,5 +115,5 @@ class TorrentDonors {
 }
 
 module.exports = {
-  TorrentDonors, isUsenet, protocolOf, canDownload, anyClient, seedersOf, seedRank, isDead, lowSeeds, minSeeders, ageDays, aliveText, candidateAlive, setKey,
+  TorrentDonors, isUsenet, protocolOf, canDownload, anyClient, seedersOf, seedRank, isDead, lowSeeds, minSeeders, ageDays, aliveText, usenetDonor, candidateAlive, setKey,
 };

@@ -733,6 +733,7 @@ async function main() {
     try {
       ctx.versions.nzbget = await connectWithWait(() => ctx.nzbget.version(), { deadline, onWait: waiting('NZBGet') });
       store.log('info', I18N.t('server.nzbgetConnected', { version: ctx.versions.nzbget }));
+      if (await ctx.nzbget.historyOff()) store.log('warn', I18N.t('nzbget.historyOff'));
     } catch (e) {
       store.log('error', I18N.t('server.nzbgetUnavailable', { error: e.message }));
     }

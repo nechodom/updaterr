@@ -1,6 +1,6 @@
 // Fake NZBGet for the tests: JSON-RPC over HTTP with a queue, a history and real folders, plus an indexer (/nzb/…).
 // It behaves like the real one where it matters: files of a finished download stay after its history record is
-// deleted, a download stopped during post-processing goes to the history first, ids are plain numbers.
+// deleted (those of a failed or deleted one don't), KeepHistory=0 leaves no record at all, a download stopped during post-processing goes to the history first, ids are plain numbers.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,6 +16,7 @@ async function fakeNzbget(root, { version = '25.3', username = 'nzbget', passwor
     failHttp: 0,         // answer everything with this HTTP status
     dropReply: null,     // method whose reply gets lost (the work is done)
     busyDeletes: 0,      // how many delete commands are ignored
+    keepHistory: '30',   // option KeepHistory
   };
 
   const add = (name, category, pp, id = s.nextId++) => {
@@ -34,18 +35,21 @@ async function fakeNzbget(root, { version = '25.3', username = 'nzbget', passwor
   // Finish a download: files = { 'relative/name.mkv': size }
   s.finish = (x, status, files = {}, extra = {}) => {
     drop(s.queue, x);
-    Object.assign(x, { Status: status, ParStatus: 'SUCCESS', UnpackStatus: 'SUCCESS', ...extra });
+    Object.assign(x, { Status: status, DeleteStatus: /^DELETED\/|\/HEALTH$/.test(status) ? status.split('/')[1] : 'NONE',
+      ParStatus: status === 'FAILURE/PAR' ? 'FAILURE' : 'SUCCESS',
+      UnpackStatus: { 'FAILURE/UNPACK': 'FAILURE', 'WARNING/PASSWORD': 'PASSWORD', 'WARNING/SPACE': 'SPACE' }[status] || 'SUCCESS', ...extra });
     for (const [name, size] of Object.entries(files)) {
       const f = path.join(x.DestDir, name);
       fs.mkdirSync(path.dirname(f), { recursive: true });
       fs.writeFileSync(f, Buffer.alloc(size));
     }
-    s.history.unshift(x);
+    if (s.keepHistory !== '0') s.history.unshift(x);
     return x;
   };
 
   const methods = {
     version: () => s.version,
+    config: () => [{ Name: 'MainDir', Value: root }, { Name: 'KeepHistory', Value: s.keepHistory }],
     status: () => ({ DownloadRate: 5 * 1024 ** 2 }),
     listgroups: () => s.queue,
     history: () => s.history,
@@ -65,8 +69,11 @@ async function fakeNzbget(root, { version = '25.3', username = 'nzbget', passwor
         const q = s.queue.find((x) => x.NZBID === id);
         const h = s.history.find((x) => x.NZBID === id);
         if (command === 'GroupFinalDelete' && q) { drop(s.queue, q); fs.rmSync(q.DestDir, { recursive: true, force: true }); }
-        else if (command === 'PostDelete' && q) { drop(s.queue, q); q.Status = 'DELETED/MANUAL'; s.history.unshift(q); }
-        else if (command === 'HistoryFinalDelete' && h) drop(s.history, h); // the files stay
+        else if (command === 'PostDelete' && q) { drop(s.queue, q); q.Status = 'DELETED/MANUAL'; q.DeleteStatus = 'MANUAL'; s.history.unshift(q); }
+        else if (command === 'HistoryFinalDelete' && h) {
+          drop(s.history, h);
+          if (h.DeleteStatus !== 'NONE' || h.ParStatus === 'FAILURE' || /^(FAILURE|PASSWORD)$/.test(h.UnpackStatus)) fs.rmSync(h.DestDir, { recursive: true, force: true });
+        }
         else return false;
       }
       return true;

@@ -239,6 +239,8 @@ qBittorrent only Usenet donors are offered.
 - **Path:** NZBGet decides where the files go. Updaterr must see NZBGet's `DestDir` under the **same path**, and needs
   permission to delete there (the same user or group). If the finished folder can't be read, the job fails with its path in
   the message and the download stays in NZBGet.
+- **History:** NZBGet's history must be on (`KeepHistory` at least 1, the default is 30). With `0` a finished download
+  can't be found any more, so Updaterr doesn't start one and says why.
 - **Choosing:** Usenet releases have no seeders, so the seeder limits don't apply. A Usenet donor ranks like a torrent
   with about 64 seeders; between equals the smaller one wins. The age is shown instead of seeders.
 - **Download:** the `.nzb` goes to NZBGet's category `updaterr` (setting `nzbgetCategory`), never through
@@ -247,8 +249,8 @@ qBittorrent only Usenet donors are offered.
   NZBGet doesn't.
 - **Clean-up:** after the merge, a failure or a cancel, Updaterr removes the download from NZBGet and deletes its folder.
   Every download has a unique tag in its name; a folder without that tag is never deleted. If a script moves the files
-  elsewhere, they stay there and the log says where. *Finished torrents → Never* and `mergeDeleteDonor` off keep Usenet
-  donors too; *After seeding* makes no difference for them.
+  elsewhere, or the folder can't be seen here, the files stay there and the log says where. *Finished torrents → Never*
+  and `mergeDeleteDonor` off keep Usenet donors too; *After seeding* makes no difference for them.
 </details>
 
 <details>

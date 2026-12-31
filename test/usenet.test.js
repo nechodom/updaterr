@@ -130,7 +130,7 @@ test('episode set: torrents and Usenet together, also as each other\'s fallback'
  * Library with one film (or a season of two episodes), fake NZBGet, fake ffprobe / sync / mkvmerge. The donor's tracks
  * depend on the file content: 'c…' has the dub, anything else doesn't.
  */
-async function world({ app = 'radarr', settings = {}, qbit = OFF, releases = [] }, fn) {
+async function world({ app = 'radarr', settings = {}, qbit = OFF, releases = [], indexers = [] }, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-use-'));
   const real = { ...A };
   const fake = await fakeNzbget(path.join(root, 'usenet'));
@@ -152,6 +152,7 @@ async function world({ app = 'radarr', settings = {}, qbit = OFF, releases = [] 
       searchReleases: async () => releases.map((r) => ({ ...r })),
       get: async (p) => {
         if (p.startsWith('/movie')) return { movieFile: [...files.values()][0] };
+        if (p === '/indexer') return indexers;
         if (p === '/episode') return [1, 2].map((n) => ({ id: 100 + n, seasonNumber: 1, episodeNumber: n, hasFile: true, episodeFileId: files.has(200 + n) ? 200 + n : 300 + n }));
         return [...files.values()];
       },
@@ -466,6 +467,7 @@ function memoryQbit() {
     }),
     byTag: guard((tag) => q.torrents[tag] || null),
     files: guard((h) => Object.values(q.torrents).find((x) => x.hash === h)?.files || []),
+    byHashes: guard((hs) => Object.values(q.torrents).filter((x) => hs.includes(x.hash))),
     delete: guard((h) => { for (const [k, x] of Object.entries(q.torrents)) if (x.hash === h) { fs.rmSync(x.save_path, { recursive: true, force: true }); delete q.torrents[k]; } }),
     finish: (tag, name, text) => {
       const x = q.torrents[tag];
@@ -609,5 +611,193 @@ test('episode set: a full disk does not start the same release again and again',
     assert.strictEqual(j.parts[0].state, 'failed');
     assert.deepStrictEqual(w.fake.fetched, ['n1', 'n2', 'n1b']);
     assert.deepStrictEqual(w.store.s.badDonors, {});
+  });
+});
+
+// Set of two: E01 is a torrent without the dub (its fallback n1 is on Usenet), E02 is on Usenet. Runs until E01 moved to n1.
+async function swappedToUsenet(w, qbit) {
+  w.releases.push(ep(rel, 't1', 1, { seeders: 500 }), ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1') }), ep(nzb, 'n2', 2, { downloadUrl: w.fake.nzb('n2') }));
+  const j = await w.approve();
+  assert.deepStrictEqual(j.parts.map((x) => x.guid), ['t1', 'n2']);
+  const { tag, dir } = j.parts[0];
+  await w.ctx.merger.tick();
+  qbit.finish(tag, 'a.mkv', 'x');
+  await w.ctx.merger.tick();
+  await w.ctx.merger.tick();
+  assert.deepStrictEqual(j.parts.map((x) => x.guid), ['n1', 'n2']);
+  return { j, tag, file: path.join(dir, 'a.mkv') };
+}
+const mergeRest = async (w, j) => {
+  for (const x of j.parts) w.finish(x.tag, 'SUCCESS/ALL', { 'a.mkv': 'cc' });
+  for (let i = 0; i < 4 && j.active; i++) await w.ctx.merger.tick();
+  assert.deepStrictEqual([j.state, w.imports.sort()], ['done', [1, 2]]);
+};
+
+test('episode set: a torrent that is never deleted keeps its files after its episode moved to Usenet', async () => {
+  for (const end of ['done', 'cancel', 'donor kept']) {
+    const qbit = memoryQbit();
+    await world({ app: 'sonarr', qbit, settings: { qbitKeepTorrents: true, mergeDeleteDonor: end !== 'donor kept' } }, async (w) => {
+      const { j, tag, file } = await swappedToUsenet(w, qbit);
+      if (end === 'cancel') await w.ctx.merger.cancel(j.id);
+      else await mergeRest(w, j);
+      assert.ok(qbit.torrents[tag], end);
+      assert.ok(fs.existsSync(file), `${end}: the files are still there`);
+    });
+  }
+});
+
+test('episode set: a torrent held for seeding keeps its files too, and goes with the job folder once it has seeded', async () => {
+  const qbit = memoryQbit();
+  const indexers = [{ id: 1, fields: [{ name: 'seedCriteria.seedRatio', value: 1 }] }];
+  await world({ app: 'sonarr', qbit, indexers, settings: { seedRespectIndexer: true } }, async (w) => {
+    const { j, tag, file } = await swappedToUsenet(w, qbit);
+    await mergeRest(w, j);
+    assert.ok(qbit.torrents[tag] && fs.existsSync(file));
+    await w.ctx.merger.seeding.tick();
+    assert.ok(fs.existsSync(file), 'ratio not met yet');
+    qbit.torrents[tag].ratio = 1.2;
+    await w.ctx.merger.seeding.tick();
+    assert.deepStrictEqual(qbit.torrents, {});
+    assert.ok(!fs.existsSync(j.dir), 'nothing is left of the job');
+  });
+  // seeded before the job ended: the clean-up of the job takes everything
+  const q2 = memoryQbit();
+  await world({ app: 'sonarr', qbit: q2, indexers, settings: { seedRespectIndexer: true } }, async (w) => {
+    const { j, tag } = await swappedToUsenet(w, q2);
+    q2.torrents[tag].ratio = 1.2;
+    await mergeRest(w, j);
+    assert.deepStrictEqual(q2.torrents, {});
+    assert.ok(!fs.existsSync(j.dir));
+  });
+});
+
+test('episode set: qBittorrent does not answer while a torrent is being replaced → its files wait for the clean-up', async () => {
+  const qbit = memoryQbit();
+  await world({ app: 'sonarr', qbit, settings: { qbitKeepTorrents: true } }, async (w) => {
+    const byTag = qbit.byTag;
+    const { swapPart } = w.ctx.merger;
+    w.ctx.merger.swapPart = async function swap(...a) {
+      qbit.byTag = async () => { throw new Error('fetch failed'); };
+      try { return await swapPart.apply(this, a); } finally { qbit.byTag = byTag; }
+    };
+    const { j, tag, file } = await swappedToUsenet(w, qbit);
+    await mergeRest(w, j);
+    assert.ok(qbit.torrents[tag] && fs.existsSync(file));
+  });
+});
+
+test('episode set: an invisible folder or a full disk does not download the whole set again', async () => {
+  for (const [status, extra, why] of [['SUCCESS/ALL', true, /can't be read here/], ['WARNING/SPACE', false, /not enough disk space/]]) {
+    await world({ app: 'sonarr' }, async (w) => {
+      w.releases.push(ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1') }), ep(nzb, 'n2', 2, { downloadUrl: w.fake.nzb('n2') }));
+      const j = await w.approve();
+      for (let i = 0; i < 6; i++) {
+        for (const x of [...w.fake.queue]) {
+          w.fake.finish(x, status);
+          if (extra) x.DestDir = `/not/mounted/${x.NZBName}`;
+        }
+        await w.ctx.merger.tick();
+      }
+      assert.deepStrictEqual(w.jobs().map((x) => [x.state, x.attempt]), [['failed', 1]]);
+      assert.match(j.message, why);
+      assert.deepStrictEqual(w.fake.fetched, ['n1', 'n2']);
+      assert.strictEqual(w.store.s.proposals[j.proposalId].status, 'pending', 'can be approved again');
+    });
+  }
+});
+
+test('episode set: the other episode was merged → the one with an invisible folder is not downloaded again by itself', async () => {
+  await world({ app: 'sonarr' }, async (w) => {
+    w.releases.push(ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1') }), ep(nzb, 'n2', 2, { downloadUrl: w.fake.nzb('n2') }));
+    const j = await w.approve();
+    w.finish(j.parts[0].tag, 'SUCCESS/ALL').DestDir = '/not/mounted/x';
+    w.finish(j.parts[1].tag, 'SUCCESS/ALL', { 'a.mkv': 'cc' });
+    for (let i = 0; i < 4; i++) await w.ctx.merger.tick();
+    assert.deepStrictEqual([j.state, w.imports, w.jobs().length], ['done', [2], 1]);
+    assert.deepStrictEqual(w.fake.fetched, ['n1', 'n2']);
+  });
+});
+
+test('episode set: a bad Usenet release still starts another attempt', async () => {
+  await world({ app: 'sonarr' }, async (w) => {
+    w.releases.push(ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1') }), ep(nzb, 'n2', 2, { downloadUrl: w.fake.nzb('n2') }));
+    const j = await w.approve();
+    w.releases.push(ep(nzb, 'n1b', 1, { downloadUrl: w.fake.nzb('n1b') }), ep(nzb, 'n2b', 2, { downloadUrl: w.fake.nzb('n2b') }));
+    w.ctx.sonarr = { ...w.ctx.sonarr }; // searches are remembered per client
+    for (const x of j.parts) w.finish(x.tag, 'FAILURE/PAR');
+    await w.ctx.merger.tick();
+    assert.deepStrictEqual(w.store.s.merges[j.replacedBy]?.parts.map((x) => x.guid), ['n1b', 'n2b']);
+  });
+});
+
+test('clean-up with NZBGet\'s folder out of sight: the log says where the files are, unless NZBGet deletes them', async () => {
+  for (const [status, end, left] of [['SUCCESS/ALL', 'cancel', true], ['WARNING/SPACE', 'tick', true], ['FAILURE/UNPACK', 'tick', false]]) {
+    await world({ settings: { retryOnStall: false } }, async (w) => {
+      w.releases.push(nzb('n', { downloadUrl: w.fake.nzb('n') }));
+      const j = await w.approve();
+      const x = w.finish(`ujob-${j.id}`, status, { 'a.mkv': 'cz' });
+      x.DestDir = `/not/mounted/here/${x.NZBName}`;
+      w.ctx.usenet.graceMs = 60e3;
+      await w.ctx.merger.tick();
+      if (end === 'cancel') await w.ctx.merger.cancel(j.id);
+      assert.strictEqual(j.active, false);
+      assert.strictEqual(w.fake.byName(x.NZBName), undefined);
+      const says = w.store.logs.filter((l) => l.includes(`were left in ${x.DestDir}`));
+      assert.strictEqual(says.length, left ? 1 : 0, status);
+    });
+  }
+});
+
+test('KeepHistory=0: nothing is downloaded and the reason is said; a torrent of the set is used instead', async () => {
+  await world({}, async (w) => {
+    w.releases.push(nzb('n', { downloadUrl: w.fake.nzb('n') }));
+    w.fake.keepHistory = '0';
+    await assert.rejects(w.approve(), /KeepHistory/);
+    assert.deepStrictEqual([w.fake.appends.length, w.jobs().length], [0, 0]);
+  });
+  await world({ app: 'sonarr', qbit: memoryQbit() }, async (w) => {
+    w.releases.push(ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1') }), ep(rel, 't1', 1, { seeders: 9 }), ep(rel, 't2', 2));
+    w.fake.keepHistory = '0';
+    const j = await w.approve();
+    assert.deepStrictEqual(j.parts.map((x) => x.guid), ['t1', 't2']);
+  });
+});
+
+test('the record disappeared from the history before it was seen: our folder is deleted all the same', async () => {
+  await world({}, async (w) => {
+    w.releases.push(nzb('n', { downloadUrl: w.fake.nzb('n') }));
+    const j = await w.approve();
+    w.fake.progress(w.fake.byName(`ujob-${j.id}`), GB);
+    await w.ctx.merger.tick();
+    const x = w.finish(`ujob-${j.id}`, 'SUCCESS/ALL', { 'a.mkv': 'cz' });
+    w.fake.history.splice(w.fake.history.indexOf(x), 1);
+    await w.ctx.merger.tick();
+    assert.match(j.message, /disappeared from NZBGet/);
+    assert.deepStrictEqual(usenetDir(w.root), ['Foreign release']);
+  });
+});
+
+test('candidates without any torrent show their age in notifications and logs, never "? seeders"', async () => {
+  const D = require('../src/donors');
+  const item = film();
+  item.current.sceneName = 'Film.2020.Extended.1080p.BluRay.x264-GRP';
+  const releases = [nzb('base', { title: 'Film.2020.1080p.BluRay.x264-GRP', size: 9 * GB }), nzb('n', { title: 'Film.2020.720p.CZ-GRP', quality: { quality: { name: 'Bluray-720p', resolution: 720 } } })];
+  const [combo] = evaluateReleases(item, releases, { store: mkStore(), qbit: OFF, nzbget: ON }).combos;
+  for (const text of [Notifier.prototype.candidateLine.call({}, combo, 0), D.candidateAlive(combo)]) {
+    assert.match(text, /Usenet, 10 days old/);
+    assert.doesNotMatch(text, /\?/);
+  }
+  // the torrent of a set died and its Usenet fallback took over when the set was approved
+  await world({ app: 'sonarr', qbit: memoryQbit() }, async (w) => {
+    w.releases.push(ep(rel, 't1', 1, { seeders: 500 }), ep(nzb, 'n1', 1, { downloadUrl: w.fake.nzb('n1'), ageHours: 720 }), ep(nzb, 'n2', 2, { downloadUrl: w.fake.nzb('n2') }));
+    const { proposal } = await searchItem(w.ctx, w.item, { silent: true });
+    assert.strictEqual(proposal.candidates[0].protocol, 'torrent');
+    w.releases[0].seeders = 0;
+    proposal.searchedAt = 0;
+    const j = await w.ctx.grab(proposal.id, 0);
+    const c = proposal.candidates[0];
+    assert.deepStrictEqual(j.parts.map((x) => x.guid), ['n1', 'n2']);
+    assert.deepStrictEqual([c.protocol, c.seeders, c.leechers, c.ageDays], ['usenet', null, null, 30]);
+    assert.match(D.candidateAlive(c), /Usenet, 30 days old/);
   });
 });

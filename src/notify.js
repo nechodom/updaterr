@@ -3,7 +3,7 @@ const L = require('./lang');
 const LANGS = require('./languages');
 const { rejectProposal, candId, resolveCandidate } = require('./search');
 const I18N = require('./i18n');
-const { candidateAlive, setKey } = require('./donors');
+const { usenetDonor, candidateAlive, setKey } = require('./donors');
 
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
@@ -68,7 +68,7 @@ class Notifier {
       : c.kind === 'cutmatch'
       ? I18N.t('notify.cand.cutmatch', { lang: L.label(c.donor.mergeLang), conf: conf(c.confidence), quality: c.quality, title: esc(c.donor.title) })
       : `${flag(c)} <b>${L.tierLabel(c.tier)}</b>${conf(c.confidence)} · ${c.quality}${c.vcodecName ? ` · ${c.kind === 'codec' ? `<b>${c.vcodecName}</b>` : c.vcodecName}` : ''}${c.parts?.length > 1 ? I18N.t('notify.cand.set', { count: c.parts.length }) : ''}`;
-    return `${i + 1}. ${what} · ${c.kind === 'merge' && c.seeders == null ? candidateAlive(c) : `${c.seeders ?? '?'}↑ ${c.leechers ?? '?'}↓`} · ${gb(c.size)} · ${esc(c.indexer)}\n   <code>${esc(c.title)}</code>` +
+    return `${i + 1}. ${what} · ${usenetDonor(c) ? candidateAlive(c) : `${c.seeders ?? '?'}↑ ${c.leechers ?? '?'}↓`} · ${gb(c.size)} · ${esc(c.indexer)}\n   <code>${esc(c.title)}</code>` +
       (c.warnings.length ? `\n   ⚠️ ${esc(c.warnings.join(', '))}` : '');
   }
 

@@ -149,7 +149,7 @@ test('remove: from the queue, during post-processing, from the history; never a 
     assert.deepStrictEqual([r.gone, r.dirs.length, fs.existsSync(r.dirs[0])], [true, 1, true], 'the files of a finished download stay');
     assert.deepStrictEqual(fake.deletes(), [['GroupFinalDelete', q], ['PostDelete', p], ['HistoryFinalDelete', p], ['HistoryFinalDelete', h]]);
     // the id exists, but it isn't ours
-    assert.deepStrictEqual(await client.remove(1, 'ujob-1'), { gone: true, dirs: [] });
+    assert.deepStrictEqual(await client.remove(1, 'ujob-1'), { gone: true, dirs: [], leftIn: null });
     assert.deepStrictEqual(fake.queue.map((x) => x.NZBName), ['Foreign']);
     // NZBGet ignores the command for a while
     const b = await add('ujob-4');
@@ -162,6 +162,32 @@ test('remove: from the queue, during post-processing, from the history; never a 
   await withFake({ version: '16.4' }, async (fake, client) => { // editqueue with Offset
     const id = await client.add({ downloadUrl: fake.nzb('a'), title: 'A', tag: 'ujob-1', category: 'c' });
     assert.strictEqual((await client.remove(id, 'ujob-1')).gone, true);
+  });
+});
+
+test('remove: says where NZBGet leaves files behind', async () => {
+  await withFake({}, async (fake, client) => {
+    const run = async (status, extra) => {
+      const id = await client.add({ downloadUrl: fake.nzb('a'), title: 'A', tag: 'ujob-1', category: 'updaterr' });
+      const x = fake.byName('ujob-1');
+      if (status) fake.finish(x, status, { 'a.mkv': 1 }, extra);
+      const { leftIn } = await client.remove(id, 'ujob-1');
+      return leftIn === x.DestDir ? 'DestDir' : leftIn;
+    };
+    assert.strictEqual(await run('SUCCESS/ALL'), 'DestDir');
+    assert.strictEqual(await run('SUCCESS/ALL', { FinalDir: '/elsewhere' }), '/elsewhere');
+    assert.strictEqual(await run('WARNING/SPACE'), 'DestDir');
+    for (const s of ['FAILURE/PAR', 'FAILURE/UNPACK', 'FAILURE/HEALTH', 'WARNING/PASSWORD', 'DELETED/MANUAL', null]) assert.strictEqual(await run(s), null, `${s}: NZBGet deletes them`);
+  });
+});
+
+test('KeepHistory=0 is recognised; settings that cannot be read say nothing', async () => {
+  await withFake({}, async (fake, client) => {
+    assert.strictEqual(await client.historyOff(), false);
+    fake.keepHistory = '0';
+    assert.strictEqual(await client.historyOff(), true);
+    fake.failHttp = 403;
+    assert.strictEqual(await client.historyOff(), false);
   });
 });
 

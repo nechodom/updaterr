@@ -39,6 +39,11 @@ function verdict(h) {
   return { state: 'failed', why: 'other', blame: false }; // a status we don't know: don't use it, don't blame it
 }
 
+// Deleting a history record: NZBGet deletes the files of a download that was deleted, could not be repaired or could not
+// be unpacked; everything else stays on the disk (HistoryCoordinator::HistoryDelete)
+const leavesFiles = (h) => !/^DELETED\//.test(String(h.Status || '')) && !(h.DeleteStatus && h.DeleteStatus !== 'NONE') &&
+  h.ParStatus !== 'FAILURE' && h.UnpackStatus !== 'FAILURE' && h.UnpackStatus !== 'PASSWORD';
+
 // 64-bit sizes come as two unsigned 32-bit halves
 const bytes = (x, name) => (x[`${name}Lo`] != null || x[`${name}Hi`] != null
   ? (Number(x[`${name}Hi`]) || 0) * 2 ** 32 + (Number(x[`${name}Lo`]) || 0) : (Number(x[`${name}MB`]) || 0) * 1024 ** 2);
@@ -97,6 +102,14 @@ class NzbgetClient {
   async version() {
     this.ver = await this.rpc('version');
     return this.ver;
+  }
+
+  // KeepHistory=0: finished downloads leave no record, so neither their result nor their folder can be found out.
+  // A user without the right to read the settings: nothing is known, go on.
+  async historyOff() {
+    const options = await this.rpc('config').catch(() => null);
+    const value = Array.isArray(options) ? options.find((o) => o.Name === 'KeepHistory')?.Value : null;
+    return /^\s*0+\s*$/.test(String(value ?? ''));
   }
 
   /**
@@ -169,7 +182,8 @@ class NzbgetClient {
 
   /**
    * One download: { state, status, … }
-   *   queued | loading | post – in the queue: size, left, progress, speed, step (changes as post-processing moves on)
+   *   queued | loading | post – in the queue: size, left, progress, speed, step (changes as post-processing moves on),
+   *     destDir (with InterDir set, the intermediate folder)
    *   done | failed | removed – in the history: dir (where the files are), destDir, why + blame (failed)
    *   gone – NZBGet does not know it (any more)
    */
@@ -183,14 +197,14 @@ class NzbgetClient {
     }
     const status = String(x.Status || '');
     if (!QUEUED.has(status) && !LOADING.has(status)) {
-      return { state: 'post', status, size, left: 0, progress: 1, speed: 0, step: `${status}:${x.PostStageProgress ?? ''}` };
+      return { state: 'post', status, destDir: x.DestDir || null, size, left: 0, progress: 1, speed: 0, step: `${status}:${x.PostStageProgress ?? ''}` };
     }
     // Extra par files stay paused and are fetched only when needed – they don't count (a paused download is all paused)
     const paused = status === 'PAUSED' ? 0 : bytes(x, 'PausedSize');
     const total = Math.max(0, size - paused);
     const left = Math.max(0, bytes(x, 'RemainingSize') - paused);
     const state = QUEUED.has(status) ? 'queued' : 'loading';
-    return { state, status, size: total, left, progress: total ? Math.min(1, Math.max(0, (total - left) / total)) : 0, speed: status === 'DOWNLOADING' ? await this.speed() : 0 };
+    return { state, status, destDir: x.DestDir || null, size: total, left, progress: total ? Math.min(1, Math.max(0, (total - left) / total)) : 0, speed: status === 'DOWNLOADING' ? await this.speed() : 0 };
   }
 
   // Total download speed (B/s) – NZBGet doesn't report it per download. Only for display.
@@ -210,17 +224,19 @@ class NzbgetClient {
   /**
    * Removes a download from the queue and the history. Deleting takes NZBGet a moment (and a download stopped during
    * post-processing first moves to the history), so it is checked and repeated.
-   * Returns { gone, dirs } – dirs = the DestDir values NZBGet reported for it. NZBGet deletes the files of unfinished
-   * downloads itself; it keeps those of finished ones.
+   * Returns { gone, dirs, leftIn } – dirs = the DestDir values NZBGet reported for it, leftIn = the folder in which
+   * NZBGet leaves the files (null = it deletes them itself, see leavesFiles()).
    */
   async remove(id, tag, { tries = 5 } = {}) {
     const dirs = new Set();
+    let leftIn = null;
     for (let i = 0; ; i++) {
       this.snap = null;
       const hit = await this.lookup(id, tag);
-      if (!hit) return { gone: true, dirs: [...dirs] };
+      if (!hit) return { gone: true, dirs: [...dirs], leftIn };
       if (hit.x.DestDir) dirs.add(hit.x.DestDir);
-      if (i >= tries) return { gone: false, dirs: [...dirs] };
+      leftIn = hit.where === 'history' && leavesFiles(hit.x) ? hit.x.FinalDir || hit.x.DestDir || null : null;
+      if (i >= tries) return { gone: false, dirs: [...dirs], leftIn };
       if (i) await sleep(this.removeWaitMs);
       const status = String(hit.x.Status || '');
       await this.edit(hit.where === 'history' ? 'HistoryFinalDelete' : QUEUED.has(status) || LOADING.has(status) ? 'GroupFinalDelete' : 'PostDelete', id);

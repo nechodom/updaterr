@@ -630,7 +630,11 @@ class Merger {
       return { ...live[0], episodes: x.episodes, episodeIds: x.episodeIds, alts: live.slice(1) };
     });
     if (parts.every((x) => x.lost)) throw new Error(I18N.t(D.setKey('merge.set.noneLive', parts)));
-    cand = { ...cand, parts, seeders: D.minSeeders(parts.filter((x) => !x.lost)) };
+    const live = parts.filter((x) => !x.lost);
+    const seeders = D.minSeeders(live);
+    // Místo torrentů mohly nastoupit zdroje z Usenetu (a naopak)
+    cand = { ...cand, parts, seeders, protocol: seeders == null ? 'usenet' : 'torrent', ...(seeders == null ? { leechers: null } : {}),
+      ageDays: Math.max(...live.map((x) => x.ageDays ?? cand.ageDays ?? 0)) };
     p.candidates[idx] = cand;
     p.searchedAt = Date.now();
     return cand;
@@ -888,7 +892,13 @@ class Merger {
     if (!x.alts?.length) return false;
     const { store } = this.ctx;
     let stays = false;
-    try { stays = await this.dispose(j, { ...x, hash: null }); } catch { /* smaže se při úklidu úlohy */ }
+    try {
+      stays = await this.dispose(j, { ...x, hash: null });
+    } catch {
+      stays = !D.isUsenet(x); // nevíme, jestli torrent zůstal → soubory mu nechat, smaže se při úklidu úlohy
+    }
+    // Torrent, který zůstává, už k dílu nepatří – úklid úlohy (cleanup) mu ale nesmí smazat soubory
+    if (stays) x.oldTorrents = [...(x.oldTorrents || []), { tag: x.tag, dir: x.dir, title: x.title, indexerId: x.indexerId }];
     const was = srcLabel(x);
     x.oldTags = [...(x.oldTags || []), x.tag];
     x.swaps = (x.swaps || 0) + 1;
@@ -1009,10 +1019,13 @@ class Merger {
     const { store } = this.ctx;
     x.state = 'failed';
     x.reason = reason;
+    // Usenet, a donor za to nemůže (není vidět složka, plný disk, smazáno ručně): celou sadu znovu sám nestahovat
+    if (!blame && !into && D.isUsenet(x)) x.noRetry = true;
     let stays = false;
     try {
       stays = await this.dispose(j, { ...x, hash: null });
     } catch (e) {
+      stays = !D.isUsenet(x); // torrent možná zůstal → soubory mu nechat (uklidí se s úlohou)
       store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
     }
     if (x.dir && !stays) fs.rmSync(x.dir, { recursive: true, force: true });
@@ -1569,7 +1582,7 @@ class Merger {
     const item = this.ctx.store.s.items[j.itemKey];
     if (!item) return;
     const eps = epLabel(j.parts.filter((x) => x.state === 'failed').flatMap((x) => x.episodes || []));
-    const tryDonor = this.st.retryOnStall && (j.attempt || 1) < this.st.maxRetries;
+    const tryDonor = this.st.retryOnStall && (j.attempt || 1) < this.st.maxRetries && !j.parts.some((x) => x.noRetry);
     try {
       const { searchItem } = require('./search');
       const res = await searchItem(this.ctx, item, { reason: I18N.t('merge.reason.missingEpisodes'), silent: tryDonor });
@@ -1602,6 +1615,15 @@ class Merger {
         if (deleteTorrent) this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message }));
       }
     }
+    // Torrenty, které nahradil záložní zdroj (swapPart): zůstávají-li pořád, zůstává i pracovní složka
+    for (const x of parts.flatMap((y) => y.oldTorrents || [])) {
+      try {
+        if (await this.dispose(j, { ...x, hash: null })) stays = true;
+      } catch (e) {
+        stays = true;
+        this.ctx.store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
+      }
+    }
     // (záložní zdroj z Usenetu mohl nahradit torrent – jeho starý štítek taky pryč)
     if (deleteTorrent && (torrents || (this.qbit?.enabled && parts.some((x) => x.oldTags?.length)))) {
       // qBittorrent tag po smazání torrentu sám nemaže – bez tohohle by se ujob-* tagy hromadily v jeho seznamu
@@ -1613,7 +1635,9 @@ class Merger {
     }
     fs.rmSync(path.join(j.dir, 'out'), { recursive: true, force: true });
     // Donory z Usenetu v pracovní složce úlohy nejsou – tu jde smazat, i když se donor nechává
-    if ((deleteTorrent && !stays) || !torrents) fs.rmSync(j.dir, { recursive: true, force: true });
+    if (!stays && (deleteTorrent || !torrents)) fs.rmSync(j.dir, { recursive: true, force: true });
+    // Prázdné složky dílů z Usenetu by držely složku úlohy i po doseedování torrentů
+    else for (const x of parts) if (D.isUsenet(x) && x.dir) try { fs.rmdirSync(x.dir); } catch { /* není prázdná nebo už není */ }
   }
 
   // Torrenty sady, se kterými sloučení neprošlo, zapamatovat jako nevhodné donory (každý zvlášť).
@@ -1652,6 +1676,7 @@ class Merger {
     }
     if (j.cancelRequested) { retry = false; mismatch = false; remember = false; delete j.cancelRequested; }
     mismatch &&= retry;
+    if (j.parts?.some((x) => x.noRetry)) retry = false; // další pokus by dopadl stejně (viz dropPart)
     await this.cleanup(j, { deleteTorrent: true });
     if (j.backupDir && !j.backupUntil) j.backupUntil = Date.now() + 86400e3;
     const culprit = part ? this.partJob(j, part) : j;

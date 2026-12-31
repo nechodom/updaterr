@@ -55,7 +55,10 @@ class UsenetDonors {
   // Downloads NZBGet has not deleted yet (unreachable, still busy): { [tag]: { id, tag, label, title, dirs, since } }
   get removals() { return (this.ctx.store.s.nzbRemovals ||= {}); }
 
-  prepare() { return this.client.version(); }
+  async prepare() {
+    await this.client.version();
+    if (await this.client.historyOff()) throw new Error(t('nzbget.historyOff'));
+  }
 
   async add(x, { tags }) {
     x.nzbId = await this.client.add({ downloadUrl: x.downloadUrl, title: x.title, tag: tags.at(-1), category: this.ctx.store.settings.nzbgetCategory });
@@ -135,11 +138,16 @@ class UsenetDonors {
   async removeNow(rec) {
     const r = await this.client.remove(rec.id, rec.tag);
     rec.dirs = [...new Set([...rec.dirs, ...r.dirs])];
+    rec.leftIn = r.leftIn || rec.leftIn || null;
     if (!r.gone) return false;
+    const visible = !rec.leftIn || fs.existsSync(rec.leftIn);
     for (const dir of rec.dirs) this.deleteFolder(dir, rec);
     // A script moved the files elsewhere (FinalDir): that folder may hold other things too, so only say where they are
-    const moved = rec.savePath && !rec.dirs.some((d) => rec.savePath === d || rec.savePath.startsWith(`${d}/`));
-    if (moved && fs.existsSync(rec.savePath)) this.filesLeft(rec, rec.savePath, t('merge.nzb.notOwnFolder'));
+    const at = rec.savePath || rec.leftIn;
+    const moved = at && !rec.dirs.some((d) => at === d || at.startsWith(`${d}/`));
+    if (moved && fs.existsSync(at)) this.filesLeft(rec, at, t('merge.nzb.notOwnFolder'));
+    // NZBGet's folder isn't mounted here: nothing could be deleted
+    else if (!visible) this.filesLeft(rec, rec.leftIn, t('merge.nzb.notVisible'));
     return true;
   }
 
