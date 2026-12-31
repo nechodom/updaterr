@@ -217,6 +217,8 @@ next to replacing the whole file. The video and the other tracks stay from your 
 - **Different cuts** (Extended, Director's Cut…) are recognized from titles and donors with the same cut are tried
   first. When the dub only exists for another cut, a *Version for the dub* proposal downloads that cut and then adds
   the dub to it. Never automatic.
+- **What belongs to the old file stays**: subtitles and other files beside the video, which Radarr/Sonarr delete with it,
+  are put back, and so is the release name they score a file by. Without it they might download the original again.
 - **Unsuitable donors are remembered** (by hash and title), listed in the item details and can be unblocked or retried
   from a proposal.
 - **Damaged or truncated files** (much shorter than the film) get no audio added; a whole-file *Repair* proposal is

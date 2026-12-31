@@ -9,6 +9,7 @@ const S = require('./speech');
 const A = require('./audio');
 const { newId, stagingFor } = require('./store');
 const { refreshItem } = require('./library');
+const Sidecars = require('./sidecars');
 const I18N = require('./i18n');
 const { Seeding } = require('./seeding');
 
@@ -758,7 +759,7 @@ class Merger {
       const m = await this.ctx.radarr.get(`/movie/${j.arrId}`);
       const f = m.movieFile;
       if (!f || has(f)) return [];
-      return [{ fileId: f.id, path: f.path, quality: f.quality, releaseGroup: f.releaseGroup, episodeIds: null, episodeNumbers: [] }];
+      return [{ fileId: f.id, path: f.path, quality: f.quality, releaseGroup: f.releaseGroup, sceneName: f.sceneName, episodeIds: null, episodeNumbers: [] }];
     }
     const [eps, files] = await Promise.all([
       this.ctx.sonarr.get('/episode', { seriesId: j.arrId }),
@@ -773,7 +774,7 @@ class Merger {
     return files
       .filter((f) => byFile.has(f.id) && !has(f))
       .map((f) => ({
-        fileId: f.id, path: f.path, quality: f.quality, releaseGroup: f.releaseGroup,
+        fileId: f.id, path: f.path, quality: f.quality, releaseGroup: f.releaseGroup, sceneName: f.sceneName,
         episodeIds: byFile.get(f.id).map((e) => e.id), episodeNumbers: byFile.get(f.id).map((e) => e.episodeNumber),
       }));
   }
@@ -1160,9 +1161,11 @@ class Merger {
 
     // Záloha původních souborů (hardlink = nezabírá místo navíc; jinak kopie). Bez zálohy se neimportuje.
     j.backupDir = path.join(jobStaging, 'backup', j.id);
+    j.beside = [];
     for (const r of ok) {
       try {
         if (backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
+        j.beside.push(Sidecars.keep(r.path, j.backupDir, r));
       } catch (e) {
         j.backupUntil = Date.now() + 86400e3;
         return this.fail(j, I18N.t('common.backupAbort', { error: e.message }));
@@ -1476,7 +1479,7 @@ class Merger {
     const langs = await this.client(j.app).languageObjs(op.audio.map((a) => a.lang).filter((l) => LANGS.get(l)));
     return {
       target: name, out, outSize: op.size, offsetMs: sync.offsetMs, via, direct, matched: sync.matched, verifyMs: verify.offsetMs, langNote: notes.join(' · ') || null,
-      fileId: t.fileId, episodeIds: t.episodeIds, quality: t.quality, releaseGroup: t.releaseGroup, path: t.path, languages: langs,
+      fileId: t.fileId, episodeIds: t.episodeIds, quality: t.quality, releaseGroup: t.releaseGroup, sceneName: t.sceneName, path: t.path, languages: langs,
       added: { lang: need, codec: oNew.codec, channels: oNew.channels },
     };
   }
@@ -1488,6 +1491,7 @@ class Merger {
     const cur = item0 ? await refreshItem(this.ctx, item0) : null;
     const replaced = cur && j.importedFileIds.every((id) => !cur.fileIds.includes(id));
     if (replaced && (cur.mediaInfoKnown || now - j.importAt > 15 * 60e3)) {
+      if (!await Sidecars.putBack(this.ctx, j, this.client(j.app), now)) return;
       const { mediaInfoKnown, ...current } = cur;
       const item = store.s.items[j.itemKey] || item0;
       item.current = current;
