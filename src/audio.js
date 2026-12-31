@@ -44,6 +44,13 @@ function parseFps(r) {
   return b ? a / b : a || 0;
 }
 
+// Seconds of one track; MKV has it only as a tag ("01:44:59.680000000", also DURATION-eng). 0 = not known
+function streamDuration(s) {
+  const tag = Object.entries(s.tags || {}).find(([k]) => /^DURATION(-|$)/i.test(k))?.[1];
+  const m = String(tag || '').match(/^(\d+):(\d\d):(\d\d(?:\.\d+)?)$/);
+  return Number(s.duration) || (m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0);
+}
+
 async function probe(file) {
   const out = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file], { timeoutMs: 60_000 });
   const d = JSON.parse(out);
@@ -56,6 +63,7 @@ async function probe(file) {
     channels: s.channels,
     sampleRate: Number(s.sample_rate) || 0,
     bitRate: Number(s.bit_rate) || Number(s.tags?.BPS) || Number(s.tags?.['BPS-eng']) || 0,
+    duration: streamDuration(s),
     title: s.tags?.title || '',
     default: Boolean(s.disposition?.default),
     ...streamLang(s),

@@ -1234,3 +1234,26 @@ test('cleanup smaže z qBittorrentu i ujob tagy (jinak v něm zůstanou po smaza
     ]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a dub that runs on after the picture is cut there, and the other arguments stay the same', async () => {
+  const A = require('../src/audio');
+  const { run, probe } = A;
+  const store = { settings: {}, s: { items: {}, badDonors: {}, merges: {}, proposals: {}, ignoredGuids: {} }, log() {}, save() {} };
+  const m = new Merger({ store, qbit: { enabled: true } });
+  const calls = [];
+  A.run = async (cmd, args) => { calls.push([cmd, ...args]); return ''; };
+  let length = 6299.68;
+  A.probe = async () => ({ duration: length, audio: [{ index: 2, duration: 0 }] });
+  const args = ['-o', 'out.mkv', 'film.mkv', '--no-video', '--no-subtitles', '--audio-tracks', '3', '--sync', '3:-500', '--language', '3:tur', '--track-name', '3:3: Dub', '--default-track-flag', '3:0', 'donor.mkv'];
+  const o = { tp: { duration: 6081.617 }, sync: { offsetMs: -500 }, donorPath: 'donor.mkv', dTid: 3, track: { index: 2 }, work: 'w.mka' };
+  try {
+    const out = await m.trimDonor(args, o);
+    assert.ok(calls[0].includes('parts:00:00:00-01:41:22.117'), 'shifted half a second earlier, so half a second more of it');
+    assert.deepStrictEqual(out, ['-o', 'out.mkv', 'film.mkv', '--no-video', '--no-subtitles', '--audio-tracks', '0', '--sync', '0:-500', '--language', '0:tur', '--track-name', '0:3: Dub', '--default-track-flag', '0:0', 'w.mka']);
+    length = 6083;
+    assert.strictEqual(await m.trimDonor(args, o), args, 'a second more does no harm');
+    assert.strictEqual(calls.length, 1);
+  } finally {
+    Object.assign(A, { run, probe });
+  }
+});

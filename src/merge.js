@@ -442,6 +442,8 @@ function donorsFor(item, releases, ctx, h, need, extra, alt = false) {
   return top;
 }
 
+const TRIM_FROM_S = 2; // a dub may run on this long after the picture
+
 class Merger {
   constructor(ctx) {
     this.ctx = ctx;
@@ -1426,6 +1428,23 @@ class Merger {
     throw donorError(I18N.t('merge.syncFailed', { reason: tried.join('; ') }), { mismatch: true, code: 'sync' });
   }
 
+  // A dub that goes on after the picture (other credits, the next programme) would make the whole file longer: players
+  // show the wrong length and a black end. Cut the track there first; the rest of the arguments stay the same.
+  async trimDonor(args, { tp, sync, donorPath, dTid, track, work }) {
+    const donor = await A.probe(donorPath);
+    const length = donor.audio.find((a) => a.index === track.index)?.duration || donor.duration;
+    const end = tp.duration - sync.offsetMs / 1000;
+    if (!(tp.duration > 0) || !(length > end + TRIM_FROM_S)) return args;
+    const t = new Date(Math.round(end * 1000)).toISOString().slice(11, 23);
+    await A.run('mkvmerge', ['-o', work, '--no-video', '--no-subtitles', '--no-chapters', '--no-attachments', '--no-buttons', '--no-global-tags',
+      '--audio-tracks', String(dTid), '--split', `parts:00:00:00-${t}`, donorPath], { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
+    const own = args.slice(args.indexOf('--no-video'), -1);
+    return [...args.slice(0, args.indexOf('--no-video')), ...own.map((x, i) => {
+      if (own[i - 1] === '--audio-tracks') return '0';
+      return ['--sync', '--language', '--track-name', '--default-track-flag'].includes(own[i - 1]) ? x.replace(/^\d+:/, '0:') : x;
+    }), work];
+  }
+
   // mkvmerge a kontrola výsledku (mergeOne)
   async mkvMerge(j, { t, tp, tagged, donorPath, track, ref, relabel, sync, out, name, need, via, direct, notes, donorTitle = '' }) {
     const st = this.st;
@@ -1456,7 +1475,12 @@ class Merger {
       '--track-name', `${dTid}:${keptName || trackName(need)}${st.mergeCredit ? ' (By: Updaterr)' : ''}`,
       '--default-track-flag', `${dTid}:${makeDefault ? 1 : 0}`,
       donorPath);
-    await A.run('mkvmerge', args, { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
+    const trimmed = await this.trimDonor(args, { tp, sync, donorPath, dTid, track, work: `${out}.dub.mka` });
+    try {
+      await A.run('mkvmerge', trimmed, { timeoutMs: 60 * 60e3, okCodes: [0, 1] });
+    } finally {
+      fs.rmSync(`${out}.dub.mka`, { force: true });
+    }
 
     // Kontrola výsledku: video, délka, oba jazyky a znovu synchronizace přímo ve výsledném souboru
     const op = await A.probe(out);
