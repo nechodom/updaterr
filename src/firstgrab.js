@@ -23,6 +23,7 @@ const { newId, stagingFor } = require('./store');
 const { posterOf } = require('./library');
 const { fetchReleases, itemLabel, itemNeeds, basicReject, makeCandidate, releaseRes, packLangs, isLocalIndexer, HARD_REJECT, rejectionsOf } = require('./search');
 const W = require('./watch');
+const D = require('./donors');
 const { t } = require('./i18n');
 
 const MARGIN_MS = 10 * 60e3;          // cizí stažení až tak dlouho před zjištěním nové položky (hledání po přidání)
@@ -102,17 +103,17 @@ function foreignLangs(langs, origLang) {
 }
 
 // Releasy, ze kterých by šel po stažení přidat zvuk (stejná pravidla jako merge.js donorsFor): { pri: [], sec: [] }.
-// Bez slučování stop (vypnuté, chybí qBittorrent nebo pracovní složka) nic.
+// Bez slučování stop (vypnuté, chybí qBittorrent i NZBGet nebo pracovní složka) nic.
 function mergeDonors(item, releases, ctx) {
   const st = ctx.store.settings;
   const out = { pri: [], sec: [] };
-  if (!st.mergeEnabled || !ctx.qbit?.enabled || !stagingFor(st, item.app)) return out;
+  if (!st.mergeEnabled || !D.anyClient(ctx) || !stagingFor(st, item.app)) return out;
   const maxGB = item.app === 'radarr' ? st.mergeMaxDonorGB : st.maxEpisodeSizeGB * Math.max(1, item.episodeCount || 10);
   for (const r of releases) {
-    if (r.protocol === 'usenet' || ctx.store.s.ignoredGuids[r.guid]) continue;
+    if (!D.canDownload(ctx, r) || ctx.store.s.ignoredGuids[r.guid]) continue;
     if (item.app === 'sonarr' && (!r.fullSeason || S.parseSeasons(r.title).length > 1 || (r.mappedSeasonNumber ?? r.seasonNumber) !== item.season)) continue;
     if (rejectionsOf(r).some((x) => HARD_REJECT.test(x)) || L.JUNK_RE.test(r.title)) continue;
-    if ((Number(r.seeders) || 0) < st.minSeeders || (r.size || 0) / 1024 ** 3 > maxGB) continue;
+    if (D.isDead(r, st) || (r.size || 0) / 1024 ** 3 > maxGB) continue;
     const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: isLocalIndexer(r.indexer, st) });
     if (lang.confidence === 'guess') continue;
     for (const slot of ['pri', 'sec']) if (lang[slot]) out[slot].push(r);

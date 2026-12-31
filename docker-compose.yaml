@@ -14,7 +14,7 @@ services:
       - TZ=${TZ:-UTC}
     volumes:
       - ${DATA_HOST_DIR:-./data}:/data
-      # The media library under the SAME path as in Radarr/Sonarr/qBittorrent (MEDIA_DIR) – needed for
+      # The media library under the SAME path as in Radarr/Sonarr/qBittorrent/NZBGet (MEDIA_DIR) – needed for
       # audio track merging, dub sync checks and spoken-language detection
       - ${MEDIA_HOST_DIR:?Set MEDIA_HOST_DIR in .env}:${MEDIA_DIR:?Set MEDIA_DIR in .env}
     ports:

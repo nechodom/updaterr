@@ -3,6 +3,7 @@ const L = require('./lang');
 const LANGS = require('./languages');
 const { rejectProposal, candId, resolveCandidate } = require('./search');
 const I18N = require('./i18n');
+const { usenetDonor, candidateAlive, setKey } = require('./donors');
 
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 const gb = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`;
@@ -63,11 +64,11 @@ class Notifier {
 
   candidateLine(c, i) {
     const what = c.kind === 'merge'
-      ? I18N.t('notify.cand.merge', { lang: L.label(c.mergeLang), conf: conf(c.confidence) }) + (c.parts?.length > 1 ? I18N.t('notify.cand.mergeParts', { count: c.parts.length }) : '')
+      ? I18N.t('notify.cand.merge', { lang: L.label(c.mergeLang), conf: conf(c.confidence) }) + (c.parts?.length > 1 ? I18N.t(setKey('notify.cand.mergeParts', c.parts), { count: c.parts.length }) : '')
       : c.kind === 'cutmatch'
       ? I18N.t('notify.cand.cutmatch', { lang: L.label(c.donor.mergeLang), conf: conf(c.confidence), quality: c.quality, title: esc(c.donor.title) })
       : `${flag(c)} <b>${L.tierLabel(c.tier)}</b>${conf(c.confidence)} · ${c.quality}${c.vcodecName ? ` · ${c.kind === 'codec' ? `<b>${c.vcodecName}</b>` : c.vcodecName}` : ''}${c.parts?.length > 1 ? I18N.t('notify.cand.set', { count: c.parts.length }) : ''}`;
-    return `${i + 1}. ${what} · ${c.seeders ?? '?'}↑ ${c.leechers ?? '?'}↓ · ${gb(c.size)} · ${esc(c.indexer)}\n   <code>${esc(c.title)}</code>` +
+    return `${i + 1}. ${what} · ${usenetDonor(c) ? candidateAlive(c) : `${c.seeders ?? '?'}↑ ${c.leechers ?? '?'}↓`} · ${gb(c.size)} · ${esc(c.indexer)}\n   <code>${esc(c.title)}</code>` +
       (c.warnings.length ? `\n   ⚠️ ${esc(c.warnings.join(', '))}` : '');
   }
 
@@ -124,7 +125,7 @@ class Notifier {
       await this.ntfySend({
         title: I18N.t('notify.ntfy.title', { label: p.label }),
         message: `${I18N.t('notify.ntfy.now', { tier: L.tierLabel(p.current.tier), quality: p.current.quality })}\n` +
-          p.candidates.slice(0, 3).map((x, i) => `${i + 1}. ${L.tierLabel(x.tier)} · ${x.quality} · ${I18N.t('notify.seeders', { n: x.seeders ?? '?' })} · ${gb(x.size)}\n   ${x.title}`).join('\n'),
+          p.candidates.slice(0, 3).map((x, i) => `${i + 1}. ${L.tierLabel(x.tier)} · ${x.quality} · ${candidateAlive(x)} · ${gb(x.size)}\n   ${x.title}`).join('\n'),
         tags: [c.tier === 3 ? `flag-${(LANGS.get(L.primary())?.country || 'white').toLowerCase()}` : 'arrow_up'],
         actions,
       });
