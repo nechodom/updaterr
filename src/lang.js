@@ -14,9 +14,12 @@ let SEC = 'en';
 // Další dabingové jazyky: doplňují se jen přidáním zvukové stopy. O výměně celého souboru a o úrovni (tier)
 // dál rozhodují jen primární a druhý jazyk.
 let EXTRA = [];
+// The original counts as the second language: a Korean film with Korean audio lacks only the dub, not English
+let ORIGINAL_COUNTS = false;
 
 // Jazyky z nastavení (volá server po načtení a po uložení nastavení). Prázdný primární = ještě nenastaveno.
-function configure({ primary, secondary, extra } = {}) {
+function configure({ primary, secondary, extra, originalCounts = false } = {}) {
+  ORIGINAL_COUNTS = Boolean(originalCounts);
   PRI = LANGS.get(primary) ? primary : null;
   SEC = LANGS.get(secondary) && secondary !== PRI ? secondary : PRI === 'en' ? null : 'en';
   EXTRA = parseLangList(extra).known.filter((c) => c !== PRI && c !== SEC);
@@ -217,6 +220,12 @@ function tierOf({ pri, sec }, origLang = 'en') {
   return 0;
 }
 
+// Tier of a file with audio in `langs`. Only for files: what a release name leaves out is not known.
+function fileTier({ pri, sec, langs = [] }, origLang = 'en') {
+  const original = ORIGINAL_COUNTS && origLang !== 'other' && origLang !== PRI && langs.includes(origLang);
+  return tierOf({ pri, sec: sec || original }, origLang);
+}
+
 // Hledané jazyky položky (nastavují se u seriálu nebo filmu). Výchozí jsou oba – pořadí P + S › P › S.
 // Když vybereš jen jeden, cílem je mít ten jeden a ostatní jazyky se neřeší.
 const WANT_LANGS = ['pri', 'sec'];
@@ -324,6 +333,6 @@ const JUNK_RE = /\b(cam|camrip|hdcam|ts|hdts|telesync|tc|telecine|hdtc|scr|scree
 module.exports = {
   extra, parseLangList, releaseHasLang,
   configure, primary, secondary, label, slotCode, tierLabel, tierLabels, tierText, tierSlots,
-  WANT_LANGS, normWant, wantLabel, wantScore, audioFromMediaInfo, parseReleaseTitle, evaluateRelease, tierOf, origLangOf,
+  WANT_LANGS, normWant, wantLabel, wantScore, audioFromMediaInfo, parseReleaseTitle, evaluateRelease, tierOf, fileTier, origLangOf,
   qualityRank, resolutionOf, resolutionFromTitle, JUNK_RE, normLangCode, audioVerified, voiceTypes, editionOf, editionWarning,
 };

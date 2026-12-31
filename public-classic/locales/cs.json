@@ -534,6 +534,8 @@
   "settings.field.language.help": "primární jazyk – ten, který chceš mít ve všech filmech a seriálech",
   "settings.field.secondLanguage.label": "Druhý jazyk",
   "settings.field.secondLanguage.help": "obvykle originál (angličtina) – ideální soubor má oba jazyky",
+  "settings.field.originalCounts.label": "Originál se počítá jako druhý jazyk",
+  "settings.field.originalCounts.help": "korejskému filmu s korejskou stopou pak chybí jen dabing · bez toho se filmu v jiném než druhém jazyce dabing nikdy nepřidá",
   "settings.field.uiLanguage.label": "Jazyk rozhraní",
   "settings.field.uiLanguage.help": "texty webu, logu a notifikací",
   "settings.scan.title": "Procházení knihovny",

@@ -1275,6 +1275,7 @@ const SETTINGS_UI = [
       { title: t('settings.lang.group.dub'), fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+        { k: 'originalCounts', label: t('settings.field.originalCounts.label'), help: t('settings.field.originalCounts.help') },
       ] },
       { title: t('settings.lang.group.ui'), fields: [
         { k: 'uiLanguage', label: t('settings.field.uiLanguage.label'), help: t('settings.field.uiLanguage.help'), kind: 'locale' },

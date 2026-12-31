@@ -11,6 +11,8 @@ const DEFAULT_SETTINGS = {
   // jazyka se knihovna neprochází – nastavuje se v UI, nebo výchozí hodnotou PRIMARY_LANGUAGE / SECOND_LANGUAGE.
   language: env.PRIMARY_LANGUAGE || '',
   secondLanguage: env.SECOND_LANGUAGE || 'en',
+  // A file with the audio of its original language needs no second language (Korean film: Korean + dub is complete)
+  originalCounts: /^(1|true|yes|on)$/i.test(env.ORIGINAL_COUNTS || ''),
   // Další dabingové jazyky (kódy oddělené čárkou, např. "es,de") – doplňují se jen přidáním zvukové stopy
   extraLanguages: env.EXTRA_LANGUAGES || '',
   uiLanguage: env.UI_LANGUAGE || 'auto', // auto = podle primárního jazyka, když pro něj je překlad, jinak angličtina

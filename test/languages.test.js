@@ -136,4 +136,27 @@ test('Turkish release names: TR beside another language, DUAL TR and the groups 
   assert.strictEqual(dub('Film.2020.1080p.DUAL.x264-GRP')[0], false);
   L.configure({ primary: 'cs', secondary: 'en', extra: 'tr' });
   assert.strictEqual(L.releaseHasLang('Show.S01.1080p.WEB-DL.DUAL.x264-TURG', 'tr'), 'likely');
+  L.configure({ primary: 'cs', secondary: 'en' });
+});
+
+test('the original counts as the second language: such a file lacks only the dub', () => {
+  const { neededLang } = require('../src/merge');
+  const tier = (langs, orig, on = true) => {
+    L.configure({ primary: 'tr', secondary: 'en', originalCounts: on });
+    return L.fileTier({ pri: langs.includes('tr'), sec: langs.includes('en'), langs }, orig);
+  };
+  try {
+    assert.strictEqual(tier(['ko'], 'ko', false), 0, 'off: as before');
+    assert.strictEqual(tier(['ko'], 'ko'), 1);
+    assert.strictEqual(neededLang({ origLang: 'ko', current: { tier: 1 } }), 'tr');
+    assert.strictEqual(tier(['ko', 'tr'], 'ko'), 3, 'complete, English is not missed');
+    assert.strictEqual(tier(['ja'], 'ko'), 0, 'some other language is not the original');
+    assert.strictEqual(tier(['other'], 'other'), 0, 'unknown is not known to be the original');
+    assert.strictEqual(tier(['en'], 'en'), 1);
+    assert.strictEqual(tier(['tr'], 'tr'), 3);
+    // Release names say less than files, there nothing changes
+    assert.strictEqual(L.tierOf({ pri: true, sec: false }, 'ko'), 2);
+  } finally {
+    L.configure({ primary: 'cs', secondary: 'en' });
+  }
 });

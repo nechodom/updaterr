@@ -217,6 +217,8 @@ next to replacing the whole file. The video and the other tracks stay from your 
 - **Different cuts** (Extended, Director's Cut…) are recognized from titles and donors with the same cut are tried
   first. When the dub only exists for another cut, a *Version for the dub* proposal downloads that cut and then adds
   the dub to it. Never automatic.
+- **Films in other languages**: with *The original counts as the second language* (Settings → Languages, or
+  `ORIGINAL_COUNTS=true`) a Korean film with Korean audio gets the dub added although it has no English.
 - **Unsuitable donors are remembered** (by hash and title), listed in the item details and can be unblocked or retried
   from a proposal.
 - **Damaged or truncated files** (much shorter than the film) get no audio added; a whole-file *Repair* proposal is

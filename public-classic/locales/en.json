@@ -515,6 +515,8 @@
   "settings.field.language.help": "primary language – the one you want in all your movies and series",
   "settings.field.secondLanguage.label": "Second language",
   "settings.field.secondLanguage.help": "usually the original (English) – the ideal file has both languages",
+  "settings.field.originalCounts.label": "The original counts as the second language",
+  "settings.field.originalCounts.help": "a Korean film with Korean audio then only lacks the dub · without this, a film in another language than the second one never gets a dub added",
   "settings.field.uiLanguage.label": "Interface language",
   "settings.field.uiLanguage.help": "texts of the web UI, log and notifications",
   "settings.scan.title": "Library scanning",
