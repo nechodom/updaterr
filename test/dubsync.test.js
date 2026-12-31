@@ -16,6 +16,15 @@ test('spreadOrder – první místa pokryjí celý film, žádné se neopakuje',
   for (const n of [1, 2, 3, 5, 6, 8, 12]) assert.deepStrictEqual([...A.spreadOrder(n)].sort((a, b) => a - b), [...Array(n).keys()]);
 });
 
+test('syncVerdict – a cut near the end is refused although most points agree', () => {
+  const late = [anchor(1, 0), anchor(2, -3), anchor(3, -29), anchor(4, 0), anchor(5, -1), anchor(6, -5)];
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 10000, 20), anchor(8, 10000, 20)]).ok, false);
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 0), anchor(8, 10000, 40)]).ok, false, 'only the last point');
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 9990, 8), anchor(8, 10000, 8)]).ok, false, 'two weak ones at one place');
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 4000, 8), anchor(8, -9000, 8)]).ok, true, 'weak ones all over are noise');
+  assert.strictEqual(A.syncVerdict([...late, anchor(7, 10000, 4), anchor(8, 10000, 4)]).ok, true, 'too weak to count');
+});
+
 test('syncVerdict – shoda, jiný střih, málo platných míst', () => {
   const ok = A.syncVerdict([anchor(1, -315), anchor(2, -317), anchor(3, -350), anchor(4, -319), anchor(5, -350), anchor(6, -348), anchor(7, -380), anchor(8, -319, 3)]);
   assert.strictEqual(ok.ok, true);
