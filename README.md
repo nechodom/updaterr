@@ -219,6 +219,8 @@ next to replacing the whole file. The video and the other tracks stay from your 
   the dub to it. Never automatic.
 - **Films in other languages**: with *The original counts as the second language* (Settings → Languages, or
   `ORIGINAL_COUNTS=true`) a Korean film with Korean audio gets the dub added although it has no English.
+- **What belongs to the old file stays**: subtitles and other files beside the video, which Radarr/Sonarr delete with it,
+  are put back, and so is the release name they score a file by. Without it they might download the original again.
 - **Unsuitable donors are remembered** (by hash and title), listed in the item details and can be unblocked or retried
   from a proposal.
 - **Damaged or truncated files** (much shorter than the film) get no audio added; a whole-file *Repair* proposal is
