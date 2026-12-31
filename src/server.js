@@ -53,7 +53,7 @@ const store = new Store(env.DATA_DIR || path.join(__dirname, '..', 'data'));
 
 // Jazyky a jazyk textů podle nastavení (po načtení a po každém uložení nastavení)
 function applyLanguages() {
-  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages });
+  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages, originalCounts: store.settings.originalCounts });
   I18N.setLocale(I18N.resolveLocale(store.settings.uiLanguage, L.primary()));
 }
 applyLanguages();
@@ -243,6 +243,7 @@ route('PUT', '/api/settings', async (req) => {
   if (sec && !LANGS.get(sec)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: sec }));
   if (pri && pri === sec) throw new Error(I18N.t('settings.err.sameLanguages'));
   const extraBefore = store.settings.extraLanguages;
+  const originalBefore = store.settings.originalCounts;
   if ('extraLanguages' in body) {
     const bad = L.parseLangList(body.extraLanguages).unknown;
     if (bad.length) throw new Error(I18N.t('settings.err.unknownLanguage', { code: bad.join(', ') }));
@@ -266,6 +267,8 @@ route('PUT', '/api/settings', async (req) => {
     }
     syncLibrary(ctx).catch((e) => store.log('warn', e.message));
   }
+  // The languages of a file mean something else now: work them out again
+  if (!langsChanged && store.settings.originalCounts !== originalBefore) syncLibrary(ctx).catch((e) => store.log('warn', e.message));
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy

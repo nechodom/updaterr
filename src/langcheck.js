@@ -26,7 +26,7 @@ function needsCheck(ctx, item) {
 function heardTier(lc, origLang) {
   const tiers = (lc.files || []).filter((f) => f.tracks?.length).map((f) => {
     const used = f.tracks.map((x) => x.used).filter(Boolean);
-    return L.tierOf({ pri: used.includes(L.primary()), sec: used.includes(L.secondary()) }, origLang);
+    return L.fileTier({ pri: used.includes(L.primary()), sec: used.includes(L.secondary()), langs: used }, origLang);
   });
   return tiers.length ? Math.min(...tiers) : lc.tier;
 }
@@ -81,7 +81,7 @@ async function checkFile(file, origLang, opts = {}) {
     });
   }
   const used = tracks.map((t) => t.used).filter(Boolean);
-  const tier = L.tierOf({ pri: used.includes(L.primary()), sec: used.includes(L.secondary()) }, origLang);
+  const tier = L.fileTier({ pri: used.includes(L.primary()), sec: used.includes(L.secondary()), langs: used }, origLang);
   return { id: file.id, name: file.path.split('/').pop(), tier, tracks, audio: used.map(tagOut).join('/') || '?' };
 }
 

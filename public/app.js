@@ -1402,6 +1402,7 @@ const SETTINGS_UI = [
       { title: t('settings.lang.group.dub'), live: 'ladder', fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+        { k: 'originalCounts', label: t('settings.field.originalCounts.label'), help: t('settings.field.originalCounts.help') },
         { k: 'extraLanguages', label: t('settings.field.extraLanguages.label'), help: t('settings.field.extraLanguages.help'), kind: 'list' },
       ] },
       { title: t('settings.lang.group.local'), fields: [

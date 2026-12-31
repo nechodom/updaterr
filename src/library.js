@@ -20,11 +20,11 @@ function fileState(file, origLang) {
     // MediaInfo nic neříká ("und") → aspoň to, co si Radarr/Sonarr vyparsoval z názvu
     const names = (file?.languages || []).map((l) => l.name);
     const codes = names.map((n) => LANGS.fromArrName(n));
-    audio = { pri: codes.includes(L.primary()), sec: codes.includes(L.secondary()), known: false, raw: names.join('/').toLowerCase() };
+    audio = { pri: codes.includes(L.primary()), sec: codes.includes(L.secondary()), langs: codes.filter(Boolean), known: false, raw: names.join('/').toLowerCase() };
     source = 'nazev';
   }
   return {
-    tier: L.tierOf(audio, origLang),
+    tier: L.fileTier(audio, origLang),
     audio: audio.raw || '?',
     audioSource: source,
     // Další dabingové jazyky, které soubor nemá – jen když jazyky stop známe ze souboru (z názvu se nehádá)
