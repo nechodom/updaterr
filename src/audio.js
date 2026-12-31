@@ -363,6 +363,10 @@ function tightestCluster(offsets, toleranceMs) {
   return best;
 }
 
+// A peak this clear is no chance. Measured on real films: tracks that don't belong together stay below 7, and
+// those that do are mostly above 15
+const CLEAR_Z = 12;
+
 /**
  * Výsledek z naměřených míst ({ at, offsetMs, z }, v pořadí podle času).
  * `anchors` = kolik míst se mělo měřit; při předčasném ukončení jich je v results míň.
@@ -375,7 +379,11 @@ function syncVerdict(results, { anchors = results.length, minZ = 7, toleranceMs 
   const sorted = valid.map((r) => r.offsetMs).sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)];
   const agree = valid.filter((r) => Math.abs(r.offsetMs - median) <= toleranceMs);
-  if (agree.length < minValid) {
+  // Most of the film can fit and the rest still be out of sync: a cut near the end leaves 6 of 8 points in
+  // agreement. A clear match somewhere else, or two weaker ones at the same place, is no measuring error.
+  const apart = valid.filter((r) => !agree.includes(r));
+  const cut = apart.some((r) => r.z >= CLEAR_Z || apart.some((o) => o !== r && Math.abs(o.offsetMs - r.offsetMs) <= toleranceMs));
+  if (agree.length < minValid || cut) {
     const spread = sorted[sorted.length - 1] - sorted[0];
     const drift = valid.length >= 2 && Math.abs(valid[valid.length - 1].offsetMs - valid[0].offsetMs) > toleranceMs * 3 &&
       valid.every((r, i) => i === 0 || r.offsetMs >= valid[i - 1].offsetMs - toleranceMs) ? I18N.t('sync.verdict.drift') : I18N.t('sync.verdict.otherCut');
