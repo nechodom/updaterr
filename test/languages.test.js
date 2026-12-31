@@ -117,3 +117,23 @@ test('a bare language code in brackets counts as audio: (DE), [ES], (IT)', () =>
     L.configure({ primary: 'cs', secondary: 'en' });
   }
 });
+
+test('Turkish release names: TR beside another language, DUAL TR and the groups that dub', () => {
+  const dub = (title, origLang = 'en') => {
+    L.configure({ primary: 'tr', secondary: 'en' });
+    try { const r = L.evaluateRelease(title, { origLang }); return [r.pri, r.sec, r.confidence]; } finally { L.configure({ primary: 'cs', secondary: 'en' }); }
+  };
+  assert.deepStrictEqual(dub('Film 2013 1080p DUAL TR WEB-DL x264 AAC - HdT'), [true, true, 'likely']);
+  assert.deepStrictEqual(dub('Film.2020.1080p.BluRay.[TR-EN].x264'), [true, true, 'sure']);
+  assert.deepStrictEqual(dub('Show.S01.1080p.AMZN.WEB-DL.DUAL.DDP5.1.H.264-TURG'), [true, true, 'likely']);
+  assert.deepStrictEqual(dub('Show (2026) S01E07 1080p WEBDL H264 DUAL AAC2.0 TSRG'), [true, true, 'likely']);
+  assert.deepStrictEqual(dub('Show.S01.1080p.WEB-DL.DUAL.x264-TURG', 'ko'), [true, false, 'likely'], 'the original is not English');
+  // Not a dub
+  assert.strictEqual(dub('Film.2020.1080p.WEB-DL.x264-TURG')[0], false, 'the group alone says nothing');
+  assert.strictEqual(dub('Film.2020.1080p.DUAL.x264.TR.Altyazili-TURG')[0], false, 'Turkish subtitles only');
+  assert.strictEqual(dub('Film.2020.1080p.GER.DUAL.x264-TURG')[0], false, 'another language is named');
+  assert.strictEqual(dub('Turg.Dual.2020.1080p.x264-GRP')[0], false, 'words of the title');
+  assert.strictEqual(dub('Film.2020.1080p.DUAL.x264-GRP')[0], false);
+  L.configure({ primary: 'cs', secondary: 'en', extra: 'tr' });
+  assert.strictEqual(L.releaseHasLang('Show.S01.1080p.WEB-DL.DUAL.x264-TURG', 'tr'), 'likely');
+});

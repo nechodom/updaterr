@@ -43,6 +43,9 @@ const DUB_WORDS = new Set(['dub', 'dubbed', 'dubbing', 'audio',
 // Slova, která samy znamenají titulky v daném jazyce ("VOSTFR" = originál s francouzskými titulky)
 const SUB_TOKENS = new Map(LANGS.LANGUAGES.flatMap((l) => l.subTokens.map((w) => [w, l.code])));
 
+// Release groups that dub into one language: "Film 2020 1080p DUAL-TURG" is Turkish plus the original
+const GROUP_LANGS = new Map(LANGS.LANGUAGES.flatMap((l) => (l.groups || []).map((g) => [g, l.code])));
+
 // Krátké kódy pro rozdělení "CZtitulky", "ENsub", "PLdub"
 const SHORT = [...new Set(LANGS.LANGUAGES.flatMap((l) => l.tokens).filter((w) => /^[a-z]{2,3}$/.test(w)))];
 const GLUED_RE = new RegExp(`\\b(${SHORT.join('|')})(dab\\w*|dub\\w*|tit\\w*|sub\\w*)\\b`, 'g');
@@ -150,7 +153,11 @@ function parseReleaseTitle(title) {
     else if (before && SUB_WORDS.has(before)) kind = 'sub';
     (kind === 'sub' ? subs : audio).add(lang);
   }
-  return { audio, subs, multi, dual, tokens: tk.filter((x) => x !== GROUP) };
+  // Only behind the title, and only when nothing says which languages DUAL / MULTI are
+  const group = tk.slice(Math.max(0, titleEnd)).map((x) => GROUP_LANGS.get(x)).find(Boolean);
+  const byGroup = Boolean(group && titleEnd >= 0 && (multi || dual) && !audio.size && !subs.has(group));
+  if (byGroup) audio.add(group);
+  return { audio, subs, multi, dual, byGroup, tokens: tk.filter((x) => x !== GROUP) };
 }
 
 // Vyhodnotí jazyk kandidáta (releasu).
@@ -161,7 +168,7 @@ function evaluateRelease(title, { origLang = 'en', arrLangs = [], localIndexer =
   const p = parseReleaseTitle(title);
   let pri = Boolean(PRI) && p.audio.has(PRI);
   let sec = Boolean(SEC) && p.audio.has(SEC);
-  let confidence = 'sure';
+  let confidence = p.byGroup ? 'likely' : 'sure';
   const notes = [];
   const P = label(PRI);
 
@@ -198,7 +205,7 @@ function evaluateRelease(title, { origLang = 'en', arrLangs = [], localIndexer =
 // null = ne (nebo jen titulky). Pro další dabingové jazyky – tam se z „MULTI“ ani z originálu nic neodhaduje.
 function releaseHasLang(title, code, arrLangs = []) {
   const p = parseReleaseTitle(title);
-  if (p.audio.has(code)) return 'sure';
+  if (p.audio.has(code)) return p.byGroup ? 'likely' : 'sure';
   if (p.subs.has(code)) return null;
   return (arrLangs || []).some((l) => LANGS.fromArrName(l?.name) === code) ? 'likely' : null;
 }
