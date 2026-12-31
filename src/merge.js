@@ -1076,7 +1076,8 @@ class Merger {
     const prior = j.doneResults || [];
     let targets = await this.targets(j);
     if (batch) {
-      const earlier = new Set(j.parts.filter((x) => x.attempted).flatMap((x) => x.episodes || []));
+      // A part of this batch can be marked already: the last try was cut off by a restart or an outage
+      const earlier = new Set(j.parts.filter((x) => x.attempted && !batch.includes(x)).flatMap((x) => x.episodes || []));
       for (const x of batch) x.attempted = true;
       const last = !j.parts.some((x) => !x.state && !x.attempted); // po téhle dávce už se nic nestahuje
       const eps = new Set(batch.flatMap((x) => x.episodes || []));

@@ -1234,3 +1234,29 @@ test('cleanup smaže z qBittorrentu i ujob tagy (jinak v něm zůstanou po smaza
     ]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('sada: restart uprostřed slučování ho začne znovu, místo aby úlohu ohlásil jako hotovou', async () => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'updaterr-restart-'));
+  try {
+    const store = mkStore({ stagingDir: dir });
+    Object.assign(store.s, { merges: {}, proposals: {}, badDonors: {} });
+    store.log = () => {};
+    const part = (n, extra) => ({ title: `E${n}`, hash: `h${n}`, episodes: [n], tag: `t${n}`, dir: path.join(dir, `d${n}`), complete: true, ...extra });
+    // E01 went through in an earlier batch, E02 was being merged when the server stopped, as `attempted` says
+    store.s.merges.j = { id: 'j', active: true, state: 'processing', app: 'sonarr', arrId: 1, season: 1, need: 'cs', itemKey: 'k', label: 'x', dir,
+      parts: [part(1, { state: 'processed', attempted: true }), part(2, { attempted: true })] };
+    const seen = [];
+    const qbit = { enabled: true, files: async (hash) => { seen.push(hash); throw new Error('far enough'); } };
+    const m = new Merger({ store, qbit, sonarr: {}, notify: { download: async () => {} } });
+    const j = store.s.merges.j;
+    assert.strictEqual(j.state, 'ready');
+    m.targets = async () => [1, 2].map((n) => ({ path: path.join(dir, `lib${n}.mkv`), episodeNumbers: [n], episodeIds: [100 + n], fileId: n }));
+    let ended = false;
+    m.endBatch = async () => { ended = true; };
+    await assert.rejects(m.process(j), /far enough/);
+    assert.strictEqual(ended, false, 'nothing was merged yet, so the batch is not over');
+    assert.deepStrictEqual(seen, ['h2'], 'only the one that was cut off');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
