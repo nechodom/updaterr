@@ -75,7 +75,7 @@ test('Nastavení: každé nastavení je ve webu právě jednou a má svou skupin
   const app = pub('app.js');
   const ui = app.slice(app.indexOf('const TORRENT_KEYS'), app.indexOf('const SET_FIELDS'));
   // Jen z .env / docker-compose, ve webu se nenastavují
-  const envOnly = ['stagingDir', 'stagingDirRadarr', 'stagingDirSonarr', 'qbitCategory'];
+  const envOnly = ['stagingDir', 'stagingDirRadarr', 'stagingDirSonarr', 'qbitCategory', 'nzbgetCategory'];
   for (const k of Object.keys(DEFAULT_SETTINGS)) {
     const n = (ui.match(new RegExp(`'${k}'`, 'g')) || []).length;
     if (envOnly.includes(k)) assert.strictEqual(n, 0, `${k} se ve webu nenastavuje`);

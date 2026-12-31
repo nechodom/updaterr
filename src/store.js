@@ -71,6 +71,7 @@ const DEFAULT_SETTINGS = {
   stagingDirRadarr: env.STAGING_DIR_RADARR || '',
   stagingDirSonarr: env.STAGING_DIR_SONARR || '',
   qbitCategory: 'updaterr',
+  nzbgetCategory: 'updaterr', // kategorie donorů z Usenetu v NZBGetu
   // Hlídané položky (nastavují se u filmu/seriálu): kontrola častěji + automatický upgrade
   watchIntervalDays: 2,
   autoWatchNew: 'off',        // off | auto | ask – nově přidané filmy a seriály začnou hlídat samy (watch.js)
@@ -153,6 +154,7 @@ const EMPTY_STATE = () => ({
   wantLangs: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": ['pri'] } – hledat jen tyto jazyky (sloty pri/sec)
   wantCodec: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": 'hevc' | 'av1' } – hledat novější formát videa
   ignoredGuids: {},
+  nzbRemovals: {},            // { [tag]: { id, tag, label, title, dirs, since } } – donory, které NZBGet ještě nesmazal (usenet.js)
   seedHolds: {},              // { [hash]: { label, title, ratio, minutes, dir, since } } – torrenty čekající na doseedování (seeding.js)
   badDonors: {},              // { [id]: { itemKey, title, hashes, guids, reason, jobs } } – donory, se kterými sloučení neprošlo (merge.js)
   groupSnooze: {},            // { "sonarr:<id>:multi": ISO datum } – odmítnuté balíky více sérií
