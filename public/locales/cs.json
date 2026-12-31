@@ -1067,5 +1067,20 @@
   "trunc.text": "Poškozený soubor – {file} z {runtime} min",
   "trunc.title": "Soubor je mnohem kratší než film (useknutý nebo poškozený). Zvuk se k němu nepřidává, nabízí se náhrada celým souborem – vždy až po schválení.",
   "activity.part.skipped": "vynecháno – {reason}",
-  "activity.part.altSource": " · záložní zdroj{indexer} – předtím {list}"
+  "activity.part.altSource": " · záložní zdroj{indexer} – předtím {list}",
+  "option.usenetAge": "dní na Usenetu",
+  "kind.set.usenet": {
+    "one": "Sada – {count} release",
+    "few": "Sada – {count} releasy",
+    "other": "Sada – {count} releasů"
+  },
+  "count.releases": {
+    "one": "{count} release",
+    "few": "{count} releasy",
+    "other": "{count} releasů"
+  },
+  "activity.usenetAge": "Usenet, {n} d",
+  "settings.need.donor": "Nejde bez qBittorrentu nebo NZBGetu – doplň QBIT_PASSWORD nebo NZBGET_URL v .env",
+  "conn.qbitOptional": "{env} – bez něj nejde zvuk z torrentů",
+  "conn.nzbgetMissing": "{env} – bez něj nejde zvuk z releasů na Usenetu"
 }

@@ -15,6 +15,9 @@ const LC = require('./langcheck');
 const speech = require('./speech');
 const gpu = require('./gpu');
 const { QbitClient } = require('./qbit');
+const { NzbgetClient } = require('./nzbget');
+const { UsenetDonors } = require('./usenet');
+const { anyClient } = require('./donors');
 const { StallGuard } = require('./stalled');
 const { TorrentCleanup } = require('./cleanup');
 const { Seeding, criteriaOf } = require('./seeding');
@@ -63,6 +66,7 @@ const ctx = {
   sonarr: new ArrClient('sonarr', env.SONARR_URL, apiKey('SONARR')),
 };
 ctx.qbit = new QbitClient({ url: env.QBIT_URL, username: env.QBIT_USERNAME || 'admin', password: env.QBIT_PASSWORD });
+ctx.nzbget = new NzbgetClient({ url: env.NZBGET_URL, username: env.NZBGET_USERNAME, password: env.NZBGET_PASSWORD });
 ctx.notify = new Notifier(ctx, env);
 ctx.inbox = new Inbox(store);
 store.onLog = (entry) => ctx.inbox.fromLog(entry);
@@ -73,6 +77,7 @@ ctx.dubsync = new DubSync(ctx);
 ctx.langChecker = new LC.LangChecker(ctx);
 ctx.stallGuard = new StallGuard(ctx);
 ctx.seeding = new Seeding(ctx);
+ctx.usenet = new UsenetDonors(ctx);
 ctx.torrentCleanup = new TorrentCleanup(ctx);
 ctx.backups = new Backups(ctx);
 ctx.firstGrab = new FirstGrab(ctx);
@@ -147,6 +152,7 @@ function overview() {
     radarr: ctx.radarr.enabled, sonarr: ctx.sonarr.enabled,
     notify: { telegram: ctx.notify.telegram, ntfy: ctx.notify.ntfy },
     qbit: ctx.qbit.enabled,
+    nzbget: ctx.nzbget.enabled,
     speech: speech.available(),
     gpu: { ...gpu.summary(store.settings.useGpu), checking: gpuChecking, lastCheck: store.s.gpuCheck },
     versions: ctx.versions,
@@ -368,7 +374,7 @@ route('POST', '/api/items/:key/altaudio', async (req, { params }) => {
   const st = store.settings;
   if (enabled) {
     if (!st.mergeEnabled) throw new Error(I18N.t('server.err.altNeedsMerge'));
-    if (!ctx.qbit.enabled) throw new Error(I18N.t('err.mergeNeedsQbit'));
+    if (!anyClient(ctx)) throw new Error(I18N.t('err.mergeNeedsClient'));
     if (!stagingFor(st, it.app)) throw new Error(I18N.t('err.noStagingDir'));
     if (it.missing || it.current?.truncated || !L.audioVerified(it.current) || !(it.current.langs || []).includes(code)) {
       throw new Error(I18N.t('server.err.altNotInFile', { lang: L.label(code) }));
@@ -721,7 +727,15 @@ async function main() {
       store.log('error', I18N.t('server.qbitUnavailable', { error: e.message }));
     }
   } else {
-    store.log('info', I18N.t('server.qbitNotSet'));
+    store.log('info', I18N.t(ctx.nzbget.enabled ? 'server.qbitNotSetUsenet' : 'server.qbitNotSet'));
+  }
+  if (ctx.nzbget.enabled) {
+    try {
+      ctx.versions.nzbget = await connectWithWait(() => ctx.nzbget.version(), { deadline, onWait: waiting('NZBGet') });
+      store.log('info', I18N.t('server.nzbgetConnected', { version: ctx.versions.nzbget }));
+    } catch (e) {
+      store.log('error', I18N.t('server.nzbgetUnavailable', { error: e.message }));
+    }
   }
   // Nová verze: krátce po startu a pak každou hodinu (na GitHub jde dotaz nejvýš jednou za 12 h)
   const updatesTick = () => ctx.updates.tick().catch((e) => store.log('warn', e.message));
@@ -750,6 +764,7 @@ async function main() {
   setInterval(backupsTick, 10 * 60e3);
   setInterval(() => ctx.stallGuard.tick().catch((e) => store.log('error', I18N.t('server.stallError', { error: e.message }))), 60_000);
   setInterval(() => ctx.seeding.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 5 * 60e3);
+  setInterval(() => ctx.usenet.tick().catch((e) => store.log('error', I18N.t('server.nzbgetError', { error: e.message }))), 5 * 60e3);
   setInterval(() => ctx.torrentCleanup.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 2 * 60e3);
   // První stažení nově přidaných: co nově chybí, každou minutu (webhook přidání to urychlí)
   const firstGrabError = (e) => store.log('error', I18N.t('server.firstGrabError', { error: e.message }));

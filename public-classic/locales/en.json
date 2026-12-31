@@ -931,5 +931,18 @@
   "trunc.text": "Damaged file – {file} of {runtime} min",
   "trunc.title": "The file is much shorter than the film (truncated or damaged). No audio is added to it; a whole-file replacement is offered – always only after approval.",
   "activity.part.skipped": "skipped – {reason}",
-  "activity.part.altSource": " · fallback source{indexer} – before: {list}"
+  "activity.part.altSource": " · fallback source{indexer} – before: {list}",
+  "option.usenetAge": "days on Usenet",
+  "kind.set.usenet": {
+    "one": "Set – {count} release",
+    "other": "Set – {count} releases"
+  },
+  "count.releases": {
+    "one": "{count} release",
+    "other": "{count} releases"
+  },
+  "activity.usenetAge": "Usenet, {n} d",
+  "settings.need.donor": "Doesn't work without qBittorrent or NZBGet – set QBIT_PASSWORD or NZBGET_URL in .env",
+  "conn.qbitOptional": "{env} – audio from torrents doesn't work without it",
+  "conn.nzbgetMissing": "{env} – audio from Usenet releases doesn't work without it"
 }
