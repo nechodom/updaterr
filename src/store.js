@@ -11,6 +11,8 @@ const DEFAULT_SETTINGS = {
   // jazyka se knihovna neprochází – nastavuje se v UI, nebo výchozí hodnotou PRIMARY_LANGUAGE / SECOND_LANGUAGE.
   language: env.PRIMARY_LANGUAGE || '',
   secondLanguage: env.SECOND_LANGUAGE || 'en',
+  // A file with the audio of its original language needs no second language (Korean film: Korean + dub is complete)
+  originalCounts: /^(1|true|yes|on)$/i.test(env.ORIGINAL_COUNTS || ''),
   // Další dabingové jazyky (kódy oddělené čárkou, např. "es,de") – doplňují se jen přidáním zvukové stopy
   extraLanguages: env.EXTRA_LANGUAGES || '',
   uiLanguage: env.UI_LANGUAGE || 'auto', // auto = podle primárního jazyka, když pro něj je překlad, jinak angličtina
@@ -71,6 +73,7 @@ const DEFAULT_SETTINGS = {
   stagingDirRadarr: env.STAGING_DIR_RADARR || '',
   stagingDirSonarr: env.STAGING_DIR_SONARR || '',
   qbitCategory: 'updaterr',
+  nzbgetCategory: 'updaterr', // kategorie donorů z Usenetu v NZBGetu
   // Hlídané položky (nastavují se u filmu/seriálu): kontrola častěji + automatický upgrade
   watchIntervalDays: 2,
   autoWatchNew: 'off',        // off | auto | ask – nově přidané filmy a seriály začnou hlídat samy (watch.js)
@@ -94,7 +97,7 @@ const DEFAULT_SETTINGS = {
 // Meze nastavení (stejné jako ve webu) – 0 tam, kde znamená nesmysl: stallHours 0 = každé stahování je hned
 // "mrtvé", qbitStallMin 0 = zastavit všechno, co zrovna nemá spojení, searchIntervalSec 0 = zahltit indexery
 const SETTING_LIMITS = {
-  searchIntervalSec: [10], maxSearchesPerDay: [1], recheckDays: [1], watchIntervalDays: [1], librarySyncMin: [5],
+  searchIntervalSec: [10], maxSearchesPerDay: [1], recheckDays: [1], watchIntervalDays: [1], librarySyncMin: [5, 10080],
   maxMovieSizeGB: [1], maxEpisodeSizeGB: [0.5], candidatesPerProposal: [1, 20], maxEpisodeSetParts: [2],
   autoMinSeeders: [1], stallHours: [1], maxRetries: [1, 10], qbitStallMin: [5], qbitStallRetryMin: [15],
   mergeMaxDonorGB: [1], mergeMaxOffsetSec: [1, 600], syncCheckPauseSec: [10], syncWarnMs: [20],
@@ -153,6 +156,7 @@ const EMPTY_STATE = () => ({
   wantLangs: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": ['pri'] } – hledat jen tyto jazyky (sloty pri/sec)
   wantCodec: {},              // { "sonarr:<seriesId>" | "radarr:<movieId>": 'hevc' | 'av1' } – hledat novější formát videa
   ignoredGuids: {},
+  nzbRemovals: {},            // { [tag]: { id, tag, label, title, dirs, since } } – donory, které NZBGet ještě nesmazal (usenet.js)
   seedHolds: {},              // { [hash]: { label, title, ratio, minutes, dir, since } } – torrenty čekající na doseedování (seeding.js)
   badDonors: {},              // { [id]: { itemKey, title, hashes, guids, reason, jobs } } – donory, se kterými sloučení neprošlo (merge.js)
   groupSnooze: {},            // { "sonarr:<id>:multi": ISO datum } – odmítnuté balíky více sérií
@@ -179,6 +183,7 @@ class Store {
       // Nastavená proměnná prostředí (STAGING_DIR*) má přednost před uloženou hodnotou
       for (const [k, name] of Object.entries(ENV_ONLY)) if (env[name]) this.state.settings[k] = env[name];
     }
+    this.loadNote = note; // server ji pošle i do zvonku: v tuhle chvíli log ještě nikdo neposlouchá
     if (note) this.log('error', note);
   }
 
@@ -254,7 +259,7 @@ class Store {
   flush() {
     clearTimeout(this.timer);
     this.timer = null;
-    const tmp = this.file + '.tmp';
+    const tmp = this.file + '.tmp-exit'; // vlastní soubor: do .tmp může ještě dobíhat asynchronní zápis
     const fd = fs.openSync(tmp, 'w');
     try {
       fs.writeSync(fd, JSON.stringify(this.state));

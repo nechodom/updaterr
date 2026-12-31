@@ -207,9 +207,6 @@
     "few": "{count} série",
     "other": "{count} sérií"
   },
-  "library.bulkP": "Zkontrolovat vše bez {p}",
-  "library.bulkPTitle": "Zařadí do fronty všechny položky bez {p} dabingu",
-  "library.bulkPS": "Vše bez {p} + {s}",
   "library.syncTitle": "Znovu načíst knihovnu z Radarru a Sonarru",
   "library.syncLabel": "Načíst knihovnu",
   "library.searchPlaceholder": "Hledat název…   /",
@@ -609,6 +606,8 @@
   "settings.field.language.help": "primární jazyk – ten, který chceš mít ve všech filmech a seriálech",
   "settings.field.secondLanguage.label": "Druhý jazyk",
   "settings.field.secondLanguage.help": "obvykle originál (angličtina) – ideální soubor má oba jazyky",
+  "settings.field.originalCounts.label": "Originál se počítá jako druhý jazyk",
+  "settings.field.originalCounts.help": "korejskému filmu s korejskou stopou pak chybí jen dabing · bez toho se filmu v jiném než druhém jazyce dabing nikdy nepřidá",
   "settings.field.extraLanguages.label": "Další dabingové jazyky",
   "settings.field.extraLanguages.help": "kódy jazyků oddělené čárkou, např. es, de · doplňují se do stávajících souborů jako další zvukové stopy ze stejného hledání · nikdy nejsou důvodem k výměně souboru",
   "settings.field.uiLanguage.label": "Jazyk rozhraní",
@@ -818,11 +817,6 @@
     "few": "Stáhne se {count} torrenty.",
     "other": "Stáhne se {count} torrentů."
   },
-  "confirm.bulk.title": "Zkontrolovat znovu?",
-  "confirm.bulk.text": "Do fronty se zařadí {items} {which}. Hledá se postupně po {sec} s, tedy zhruba {dur}.",
-  "confirm.bulk.noP": "bez {p} dabingu",
-  "confirm.bulk.noPS": "bez {p} + {s}",
-  "confirm.bulk.ok": "Zařadit",
   "confirm.syncfix.title": "Opravit synchronizaci dabingu?",
   "confirm.syncfix.text": "{warn} ({lag}). Vytvořím nový soubor s posunutou {p} stopou, znovu ho změřím a teprve když sedí, naimportuji ho přes {app}. Původní soubor zůstane {days} dní jako záloha. Trvá to pár minut.",
   "confirm.syncfix.ok": "Opravit",
@@ -867,11 +861,6 @@
   "toast.wantDefault": "Hledám {p} i {s} (výchozí)",
   "toast.ignored": "Položka se už nebude kontrolovat",
   "toast.unignored": "Ignorování zrušeno",
-  "toast.queued": {
-    "one": "{count} položka zařazena",
-    "few": "{count} položky zařazeny",
-    "other": "{count} položek zařazeno"
-  },
   "toast.librarySynced": "Knihovna načtena",
   "toast.langWrong": "Stopy byly chybně označené – ve skutečnosti {tier}",
   "toast.langOk": "Jazyk stop odpovídá řeči",
@@ -887,12 +876,6 @@
     "one": "Záloha zůstane {count} den",
     "few": "Záloha zůstane {count} dny",
     "other": "Záloha zůstane {count} dní"
-  },
-  "toast.retentionSaved": "Retence uložena",
-  "toast.retentionDeleted": {
-    "one": "Retence uložena – smazáno {count} záloha",
-    "few": "Retence uložena – smazáno {count} zálohy",
-    "other": "Retence uložena – smazáno {count} záloh"
   },
   "toast.testSent": "Testovací zpráva odeslána",
   "toast.copied": "Zkopírováno",
@@ -911,7 +894,6 @@
   "toast.verifyReview": "Ověřeno – něco stojí za kontrolu",
   "toast.verified": "Ověřeno",
   "err.server": "Chyba serveru (HTTP {status})",
-  "err.nonNegative": "Zadej nezáporná čísla",
   "codec.none.label": "Neřešit",
   "codec.none.help": "výchozí – formát videa se nehlídá",
   "codec.hevc.help": "když má soubor H.264 nebo starší, hledá se stejný jazyk a rozlišení v H.265 (HEVC) nebo AV1",
@@ -1067,5 +1049,20 @@
   "trunc.text": "Poškozený soubor – {file} z {runtime} min",
   "trunc.title": "Soubor je mnohem kratší než film (useknutý nebo poškozený). Zvuk se k němu nepřidává, nabízí se náhrada celým souborem – vždy až po schválení.",
   "activity.part.skipped": "vynecháno – {reason}",
-  "activity.part.altSource": " · záložní zdroj{indexer} – předtím {list}"
+  "activity.part.altSource": " · záložní zdroj{indexer} – předtím {list}",
+  "option.usenetAge": "dní na Usenetu",
+  "kind.set.usenet": {
+    "one": "Sada – {count} release",
+    "few": "Sada – {count} releasy",
+    "other": "Sada – {count} releasů"
+  },
+  "count.releases": {
+    "one": "{count} release",
+    "few": "{count} releasy",
+    "other": "{count} releasů"
+  },
+  "activity.usenetAge": "Usenet, {n} d",
+  "settings.need.donor": "Nejde bez qBittorrentu nebo NZBGetu – doplň QBIT_PASSWORD nebo NZBGET_URL v .env",
+  "conn.qbitOptional": "{env} – bez něj nejde zvuk z torrentů",
+  "conn.nzbgetMissing": "{env} – bez něj nejde zvuk z releasů na Usenetu"
 }

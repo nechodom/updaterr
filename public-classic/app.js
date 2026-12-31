@@ -228,9 +228,16 @@ function renderPulse() {
 // ===================================================================================
 // Návrhy
 // ===================================================================================
+// Donor z Usenetu nemá seedy – místo nich se ukazuje stáří. Výměna celého souboru zůstává, jak byla.
+const hasUsenet = (c) => (c.parts || []).some((x) => x.protocol === 'usenet');
+const usenetDonor = (c) => c.seeders == null && ((c.kind === 'merge' && c.protocol === 'usenet') || c.donor?.protocol === 'usenet');
+const seedCell = (c, label) => (usenetDonor(c)
+  ? `<span class="num">${c.ageDays ?? '–'}</span><small>${t('option.usenetAge')}</small>`
+  : `<span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span><small>${label}</small>`);
+
 function kindBadge(c) {
-  const setChip = c.set ? `<span class="chip">${icon('layers')}${t('kind.set', { count: c.parts?.length || 1 })}</span>` : '';
-  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t('kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
+  const setChip = c.set ? `<span class="chip">${icon('layers')}${t(c.kind === 'merge' && hasUsenet(c) ? 'kind.set.usenet' : 'kind.set', { count: c.parts?.length || 1 })}</span>` : '';
+  if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t(c.altAudio ? 'kind.mergeAlt' : 'kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
   if (c.set) return setChip;
   if (c.seasons?.length > 1) return `<span class="chip">${icon('layers')}${t('kind.pack', { from: c.seasons[0], to: c.seasons[c.seasons.length - 1] })}</span>`;
   if (c.kind === 'codec') return `<span class="chip">${icon('zap')}${t('kind.codec')}</span>`;
@@ -275,9 +282,9 @@ function optionRow(p, c, i, pending) {
     </div>
     <div class="o-right">
       <div class="o-metrics">
-        <div class="m"><span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span><small>${multiPart ? t('option.minSeeds') : t('option.seeds')}</small></div>
+        <div class="m">${seedCell(c, multiPart ? t('option.minSeeds') : t('option.seeds'))}</div>
         <div class="m"><span class="num">${gb(c.size)}</span><small>${merge ? t('option.toDownload') : multiPart || c.kind === 'cutmatch' ? t('option.total') : t('option.size')}</small></div>
-        <div class="m"><span>${esc(c.indexer)}</span><small>${c.ageDays != null ? t(multiPart ? 'option.oldest' : 'option.age', { n: c.ageDays }) : ''}</small></div>
+        <div class="m"><span>${esc(c.indexer)}</span><small>${c.ageDays != null && !usenetDonor(c) ? t(multiPart ? 'option.oldest' : 'option.age', { n: c.ageDays }) : ''}</small></div>
       </div>
       <div class="o-actions">${action}</div>
     </div>
@@ -721,7 +728,9 @@ function renderDrawer() {
   const d = $('#drawer');
   const it = S.items.find((x) => x.key === S.drawer);
   if (!S.drawer || !it) { closeDrawer(); return; }
-  const focused = document.activeElement?.dataset?.act;
+  // Celá sada data-* atributů: data-act sdílí všechna tlačítka skupiny, fokus by přeskočil na první z nich
+  const focused = Object.entries(document.activeElement?.dataset || {})
+    .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}="${CSS.escape(v)}"]`).join('');
   const c = it.current;
   const lr = it.lastResult;
   const w = it.watch;
@@ -792,7 +801,7 @@ function renderDrawer() {
           : `<button class="btn ghost danger" data-act="ignore" data-key="${esc(it.key)}">${icon('ban')}${t('drawer.ignore')}</button>`}
       </div>
     </div>`;
-  if (focused) $(`[data-act="${focused}"]`, d)?.focus();
+  if (focused) $(focused, d)?.focus();
 }
 function syncSection(it) {
   const sy = it.sync;
@@ -998,7 +1007,7 @@ function jobDetail(j, tries) {
       ${kind}
       ${j.first ? `<span>${t('activity.noFileYet')}</span>` : `<span>${tierChip(j.prev?.tier)} ${esc(j.prev?.quality || '')}</span>`}${icon('arrow')}<span>${result} ${esc(j.result?.quality || (merge ? j.prev?.quality : c.quality) || '')}</span>
       ${c.indexer ? `<span>${esc(c.indexer)}</span>` : ''}
-      ${c.seeders != null ? `<span class="seeds ${seedClass(c.seeders)}">${c.seeders} ${t('option.seeds')}</span>` : ''}
+      ${c.seeders != null ? `<span class="seeds ${seedClass(c.seeders)}">${c.seeders} ${t('option.seeds')}</span>` : usenetDonor(c) && c.ageDays != null ? `<span>${t('activity.usenetAge', { n: c.ageDays })}</span>` : ''}
       <span>${gb(j.size || c.size)}</span>
       <span title="${esc(fullDate(j.grabbedAt))}">${t('activity.sent', { ago: ago(j.grabbedAt) })}</span>
       ${!j.active && j.finishedAt ? `<span title="${esc(fullDate(j.finishedAt))}">${t('activity.finished', { ago: ago(j.finishedAt) })}</span>` : ''}
@@ -1275,6 +1284,7 @@ const SETTINGS_UI = [
       { title: t('settings.lang.group.dub'), fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+        { k: 'originalCounts', label: t('settings.field.originalCounts.label'), help: t('settings.field.originalCounts.help') },
       ] },
       { title: t('settings.lang.group.ui'), fields: [
         { k: 'uiLanguage', label: t('settings.field.uiLanguage.label'), help: t('settings.field.uiLanguage.help'), kind: 'locale' },
@@ -1356,7 +1366,7 @@ const SETTINGS_UI = [
       ] },
       { title: t('settings.download.group.seeding'), fields: [
         { k: 'seedRespectIndexer', label: t('settings.field.seedRespectIndexer.label'), help: t('settings.field.seedRespectIndexer.help'), need: 'qbit' },
-        { k: 'qbitKeepTorrents', label: t('settings.field.qbitKeepTorrents.label'), help: t('settings.field.qbitKeepTorrents.help'), need: 'qbit' },
+        { k: 'qbitKeepTorrents', label: t('settings.field.qbitKeepTorrents.label'), help: t('settings.field.qbitKeepTorrents.help'), need: 'donor' },
       ] },
     ] },
   { id: 'first', icon: 'sparkles', title: t('settings.first.title'), nav: t('settings.first.nav'), lead: t('settings.first.lead', LP),
@@ -1372,7 +1382,7 @@ const SETTINGS_UI = [
       ] },
     ] },
   { id: 'merge', icon: 'merge', title: t('settings.merge.title'), nav: t('settings.merge.nav'), lead: t('settings.merge.lead'),
-    master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'qbit' },
+    master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'donor' },
     groups: [
       { fields: [
         { k: 'mergeOnly', label: t('settings.field.mergeOnly.label'), help: t('settings.field.mergeOnly.help'), dep: 'mergeEnabled' },
@@ -1418,6 +1428,8 @@ const SETTINGS_UI = [
 const SET_FIELDS = SETTINGS_UI.flatMap((s) => [...(s.master ? [{ ...s.master, sec: s.id }] : []), ...(s.groups || []).flatMap((g) => g.fields.map((f) => ({ ...f, sec: s.id })))]);
 const SET_NEEDS = {
   qbit: [() => S.ov?.qbit && S.ov?.versions?.qbit, t('settings.need.qbit')],
+  // Slučování stop: stačí jeden klient, ze kterého se dá stáhnout donor
+  donor: [() => (S.ov?.qbit && S.ov?.versions?.qbit) || (S.ov?.nzbget && S.ov?.versions?.nzbget), t('settings.need.donor')],
   speech: [() => S.ov?.speech, t('settings.need.speech')],
   notify: [() => S.ov?.notify?.telegram || S.ov?.notify?.ntfy, t('settings.need.notify')],
 };
@@ -1537,7 +1549,8 @@ function connSection() {
     <div class="conn-grid">
       ${arr(ov.radarr, 'Radarr', 'radarr')}
       ${arr(ov.sonarr, 'Sonarr', 'sonarr')}
-      ${connRow(!ov.qbit ? 'off' : v.qbit ? 'ok' : 'err', 'download', 'qBittorrent', !ov.qbit ? t('conn.qbitMissing', { env: env('QBIT_PASSWORD') }) : v.qbit ? t('conn.version', { v: esc(v.qbit) }) : t('conn.noResponse'), t('settings.merge.nav'))}
+      ${connRow(!ov.qbit ? 'off' : v.qbit ? 'ok' : 'err', 'download', 'qBittorrent', !ov.qbit ? t(ov.nzbget ? 'conn.qbitOptional' : 'conn.qbitMissing', { env: env('QBIT_PASSWORD') }) : v.qbit ? t('conn.version', { v: esc(v.qbit) }) : t('conn.noResponse'), t('settings.merge.nav'))}
+      ${connRow(!ov.nzbget ? 'off' : v.nzbget ? 'ok' : 'err', 'download', 'NZBGet', !ov.nzbget ? t('conn.nzbgetMissing', { env: env('NZBGET_URL') }) : v.nzbget ? t('conn.version', { v: esc(v.nzbget) }) : t('conn.noResponse'), t('settings.merge.nav'))}
       ${connRow(ov.speech ? 'ok' : 'off', 'mic', t('conn.speech'), ov.speech ? t('conn.speechOk') : t('conn.speechMissing'), `whisper ${t('common.language')}`)}
       ${gpuConnRow(ov.gpu)}
       ${connRow(ov.notify?.telegram ? 'ok' : 'off', 'bell', 'Telegram', ov.notify?.telegram ? t('conn.telegramOk') : `${env('TELEGRAM_BOT_TOKEN')} + ${env('TELEGRAM_CHAT_ID')}`, notif)}
@@ -1837,7 +1850,7 @@ async function act(btn, e) {
       if (c.kind === 'merge' && c.set) {
         const ok = await confirmDialog({
           title: t('confirm.mergeSet.title'),
-          text: t('confirm.mergeSet.text', { torrents: t('count.torrents', { count: c.parts.length }), size: gb(c.size), lang: langLabel(c.mergeLang) }),
+          text: t('confirm.mergeSet.text', { torrents: t(hasUsenet(c) ? 'count.releases' : 'count.torrents', { count: c.parts.length }), size: gb(c.size), lang: langLabel(c.mergeLang) }),
           ok: t('option.addAudio'),
         });
         if (!ok) return undefined;
@@ -2159,7 +2172,7 @@ async function refreshTab() {
         if (!S.langs) S.langs = await api('GET', 'languages');
         if (!Object.keys(S.draft).length) {
           S.settings = await api('GET', 'settings');
-          if (changed('settings', [S.settings, S.ov?.versions, S.ov?.qbit, S.ov?.notify, S.ov?.speech, S.ov?.gpu?.enabled, S.ov?.gpu?.lastCheck?.at])) renderSettings();
+          if (changed('settings', [S.settings, S.ov?.versions, S.ov?.qbit, S.ov?.nzbget, S.ov?.notify, S.ov?.speech, S.ov?.gpu?.enabled, S.ov?.gpu?.lastCheck?.at])) renderSettings();
         }
         break;
       default:

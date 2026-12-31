@@ -16,6 +16,7 @@ const { newId, stagingFor } = require('./store');
 const { refreshItem } = require('./library');
 const { backupOriginal, assertReplaceable, isTransient } = require('./merge');
 const { itemLabel } = require('./search');
+const Sidecars = require('./sidecars');
 const I18N = require('./i18n');
 const S = require('./speech');
 const LC = require('./langcheck');
@@ -126,7 +127,7 @@ class DubSync {
     const pick = (f) => ({
       fileId: f.id, path: f.path, name: path.basename(f.path || ''), size: f.size || 0,
       audio: L.audioFromMediaInfo(f.mediaInfo?.audioLanguages),
-      quality: f.quality, languages: f.languages, releaseGroup: f.releaseGroup || '',
+      quality: f.quality, languages: f.languages, releaseGroup: f.releaseGroup || '', sceneName: f.sceneName,
     });
     if (item.app === 'radarr') {
       const m = await this.ctx.radarr.get(`/movie/${item.arrId}`);
@@ -209,7 +210,11 @@ class DubSync {
       files = await this.files(item);
     } catch (e) {
       this.nextAt = now + 5 * 60e3;
-      if (!isTransient(e)) store.log('warn', I18N.t('sync.checkError', { label, error: e.message }));
+      if (!isTransient(e)) {
+        store.log('warn', I18N.t('sync.checkError', { label, error: e.message }));
+        // Ruční požadavek, který nejde splnit, by jinak každých 10 s blokoval měření všeho ostatního
+        if (this.manual[0]?.key === item.key) this.manual.shift();
+      }
       return;
     }
     const sc = (item.syncCheck ??= { files: {} });
@@ -443,9 +448,11 @@ class DubSync {
 
     // Záloha originálů jako u slučování; bez zálohy se neimportuje
     j.backupDir = path.join(path.dirname(j.dir), 'backup', j.id);
+    j.beside = [];
     for (const r of ok) {
       try {
         if (backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
+        j.beside.push(Sidecars.keep(r.path, j.backupDir, r));
       } catch (e) {
         j.backupUntil = Date.now() + 86400e3;
         return this.fail(j, I18N.t('common.backupAbort', { error: e.message }));
@@ -489,7 +496,8 @@ class DubSync {
       j.message = I18N.t('sync.measuringTrack', { track: trackLabel(d), name: t.name });
       const r = await A.checkSync(T(p, tr.ref), T(p, d), MEASURE_OPTS);
       if (d === tr.primary) primary = r;
-      if (r.ok && Math.abs(r.offsetMs) > FIX_MIN_MS) shifts.push({ track: d, offsetMs: r.offsetMs, matched: r.matched, verify: verifyOpts(r) });
+      // (hranice z nastavení může být nižší – co web hlásí jako posun, to se musí i opravit)
+      if (r.ok && Math.abs(r.offsetMs) > Math.min(FIX_MIN_MS, this.st.syncWarnMs)) shifts.push({ track: d, offsetMs: r.offsetMs, matched: r.matched, verify: verifyOpts(r) });
     }
     if (!primary.ok) throw new Error(I18N.t('sync.cannotMeasure', { reason: primary.reason }));
     const base = { target: t.name, fileId: t.fileId, offsetMs: primary.offsetMs, matched: primary.matched, track: trackLabel(tr.primary), ref: trackLabel(tr.ref) };
@@ -529,7 +537,7 @@ class DubSync {
     const langs = t.languages?.length ? t.languages : await this.client(j.app).languageObjs([L.primary(), L.secondary()]);
     return {
       ...base, out, outSize: op.size, path: t.path, applied, verifyMs: main.verifyMs, verifyMatched: main.verifyMatched,
-      quality: t.quality, languages: langs, releaseGroup: t.releaseGroup, episodeIds: t.episodeIds,
+      quality: t.quality, languages: langs, releaseGroup: t.releaseGroup, sceneName: t.sceneName, episodeIds: t.episodeIds,
     };
   }
 
@@ -574,7 +582,7 @@ class DubSync {
     try { langs = await this.client(j.app).languageObjs(want.filter((l) => l && l !== 'other')); } catch { /* zůstanou původní */ }
     return {
       ...base, out, outSize: op.size, path: t.path, retagged: fixes.map((f) => fixLabel({ tag: f.from, used: f.to })),
-      quality: t.quality, languages: langs.length ? langs : t.languages, releaseGroup: t.releaseGroup, episodeIds: t.episodeIds,
+      quality: t.quality, languages: langs.length ? langs : t.languages, releaseGroup: t.releaseGroup, sceneName: t.sceneName, episodeIds: t.episodeIds,
     };
   }
 
@@ -585,6 +593,7 @@ class DubSync {
     const cur = item0 ? await refreshItem(this.ctx, item0) : null;
     const replaced = cur && j.importedFileIds.every((id) => !cur.fileIds.includes(id));
     if (replaced && (cur.mediaInfoKnown || now - j.importAt > 15 * 60e3)) {
+      if (!await Sidecars.putBack(this.ctx, j, this.client(j.app), now)) return;
       const { mediaInfoKnown, ...current } = cur;
       const item = store.s.items[j.itemKey] || item0;
       item.current = current;

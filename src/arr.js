@@ -41,6 +41,7 @@ class ArrClient {
 
   get(path, query, opts) { return this.req('GET', path, { query, ...opts }); }
   post(path, body, opts) { return this.req('POST', path, { body, ...opts }); }
+  put(path, body, opts) { return this.req('PUT', path, { body, ...opts }); }
   del(path, query) { return this.req('DELETE', path, { query }); }
 
   status() { return this.get('/system/status', null, { timeoutMs: 10_000 }); }

@@ -102,14 +102,14 @@ a zůstanou. Že vyšla novější verze, ukáže Updaterr v záhlaví i se sezn
 
 | Soubor | Co |
 | --- | --- |
-| `.env` | Vše, co závisí na tvém serveru: port a adresa, URL a API klíče Radarru/Sonarru, cesty ke knihovně, qBittorrent, notifikace, heslo. Vzor: [`.env.example`](.env.example). |
+| `.env` | Vše, co závisí na tvém serveru: port a adresa, URL a API klíče Radarru/Sonarru, cesty ke knihovně, qBittorrent, NZBGet, notifikace, heslo. Vzor: [`.env.example`](.env.example). |
 | `docker-compose.yaml` | Obecná definice služby, žádné adresy ani cesty napevno. |
 | `docker-compose.override.yaml` | Úpravy pro tvůj server (Docker síť s Radarrem/Sonarrem, `config.xml` s API klíči). Compose ho načte sám, git ho ignoruje. Vzor: [`docker-compose.override.example.yaml`](docker-compose.override.example.yaml). |
 | `docker-compose.gpu.yaml` | Volitelně grafická karta pro rozpoznání řeči. |
 | `docker-compose.preview.yaml` | Náhled jen pro čtení na jiném portu (viz níže). |
 | UI → **Nastavení** | Zbytek: jazyky, intervaly, limity, seedy, slučování, automatika. Ukládá se do `data/state.json`. |
 
-**Cesty:** knihovna musí být v kontejneru pod **stejnou cestou** jako v Radarru, Sonarru a qBittorrentu
+**Cesty:** knihovna musí být v kontejneru pod **stejnou cestou** jako v Radarru, Sonarru, qBittorrentu a NZBGetu
 (`MEDIA_HOST_DIR` na hostiteli → `MEDIA_DIR` v kontejneru). Pracovní složka `STAGING_DIR` (donory a zálohy) má být
 uvnitř, ať jsou zálohy hardlinky na stejném disku. Když jsou filmy a seriály na různých filesystémech, nastav i
 `STAGING_DIR_RADARR` a `STAGING_DIR_SONARR`: každá aplikace pak má vlastní pracovní složku na disku své knihovny
@@ -208,7 +208,8 @@ jazyk stávajícího souboru ověřený – ze značek stop (MediaInfo), nebo po
 
 1. Stáhne „donor“ release **přímo do qBittorrentu** (kategorie `updaterr`, mimo Radarr), a z torrentu jen
    potřebné video (u seriálu jen chybějící epizody). Video se stahuje **od začátku** (sekvenčně). Když pro seriál
-   není donor s celou sérií, použije sadu torrentů po jednotlivých epizodách.
+   není donor s celou sérií, použije sadu torrentů po jednotlivých epizodách. S nastaveným NZBGetem můžou být
+   donorem i releasy z Usenetu (viz níže).
 2. Podle **skutečných zvukových stop** (ffprobe) ověří, že donor CZ opravdu obsahuje.
 3. Zkontroluje snímkovou frekvenci a délku. Donor s **jinou rychlostí** (PAL 25 fps vs 23,976, nebo postupný drift
    jako 24 vs 23,976) se neodmítne, ale zvuk se **přepočítá** na tempo stávajícího souboru a výška hlasu se vrátí.
@@ -227,13 +228,41 @@ z jiného filmu byla odmítnuta.
 - **Jiné verze filmu** (Extended, Director's Cut…) se poznají z názvů a napřed se zkouší donory se stejnou verzí.
   Když dabing existuje jen k jiné verzi, návrh *Verze k CZ dabingu* stáhne tu verzi a pak do ní dabing přidá.
   Nikdy automaticky.
+- **Filmy v jiných jazycích**: s volbou *Originál se počítá jako druhý jazyk* (Nastavení → Jazyky, nebo
+  `ORIGINAL_COUNTS=true`) dostane korejský film s korejskou stopou dabing, i když nemá angličtinu.
+- **Co patří ke starému souboru, zůstane**: titulky a další soubory vedle videa, které Radarr/Sonarr mažou spolu
+  s ním, se vrátí k novému souboru, stejně jako název releasu, podle kterého soubor hodnotí. Bez něj by mohly
+  stáhnout originál znovu.
 - **Nevhodné donory se pamatují** (podle hashe a názvu), jsou vidět v detailu položky a jde je odblokovat nebo
   zkusit znovu z návrhu.
 - **Poškozený nebo useknutý soubor** (výrazně kratší než film) dabing nedostane; nabídne se výměna celého souboru
   (*Oprava*), vždy jen po schválení.
 - Přidaná stopa se jmenuje třeba „Čeština (By: Updaterr)“ (`mergeCredit`, jde vypnout).
 
-Vyžaduje `QBIT_URL` + `QBIT_PASSWORD` a `STAGING_DIR` (případně `STAGING_DIR_RADARR` / `STAGING_DIR_SONARR`).
+Vyžaduje `STAGING_DIR` (případně `STAGING_DIR_RADARR` / `STAGING_DIR_SONARR`) a aspoň jednoho klienta:
+qBittorrent (`QBIT_URL` + `QBIT_PASSWORD`) na torrenty, NZBGet (`NZBGET_URL` + `NZBGET_PASSWORD`) na Usenet.
+</details>
+
+<details>
+<summary><b>Zvuk z releasů na Usenetu (NZBGet)</b></summary>
+
+Nastav `NZBGET_URL`, `NZBGET_PASSWORD` a případně `NZBGET_USERNAME` (výchozí `nzbget`; v NZBGetu `ControlUsername` a
+`ControlPassword`). Releasy z Usenetu se pak nabízejí jako donory zvuku vedle torrentů: u filmů, balíků série i sad
+jednotlivých epizod. Jedna sada může brát z obojího. Bez `NZBGET_URL` se nic nemění, bez qBittorrentu se nabízejí
+jen donory z Usenetu.
+
+- **Cesta:** kam se soubory uloží, určuje NZBGet. Updaterr musí jeho `DestDir` vidět pod **stejnou cestou** a smět v ní
+  mazat (stejný uživatel nebo skupina). Když hotovou složku nejde přečíst, úloha skončí chybou s její cestou a stažené
+  soubory v NZBGetu zůstanou.
+- **Výběr:** releasy na Usenetu nemají seedy, takže pro ně limity seedů neplatí. Donor z Usenetu se řadí jako torrent
+  s asi 64 seedy, mezi rovnocennými vyhrává menší. Místo seedů se ukazuje stáří.
+- **Stahování:** `.nzb` jde do kategorie `updaterr` v NZBGetu (nastavení `nzbgetCategory`), nikdy přes Radarr/Sonarr.
+  Použije se, až ho NZBGet opraví a rozbalí. Nepovedená oprava, chybějící články, heslo nebo žádný pokrok po dobu
+  `stallHours` znamenají nevhodný donor a zkusí se další. Plný disk nebo nedostupný NZBGet ne.
+- **Úklid:** po sloučení, chybě nebo zrušení Updaterr stažení z NZBGetu odebere a smaže jeho složku. Každé stažení má
+  v názvu jedinečnou značku; složka bez ní se nikdy nemaže. Když soubory přesune jinam skript, zůstanou tam a v logu je
+  kde. *Torrenty po dokončení → Nikdy* i vypnuté `mergeDeleteDonor` nechají být i donory z Usenetu; *Po doseedování*
+  pro ně nic nemění.
 </details>
 
 <details>
@@ -477,7 +506,8 @@ Bot používá long-polling, takže nepotřebuje veřejnou adresu. Funguje i ntf
 ### qBittorrent (pro slučování stop)
 
 Do `.env` doplň `QBIT_URL=…` a `QBIT_PASSWORD=…` (případně `QBIT_USERNAME`, výchozí `admin`) a spusť
-`docker compose up -d`. V Nastavení pak u qBittorrentu uvidíš verzi.
+`docker compose up -d`. V Nastavení pak u qBittorrentu uvidíš verzi. Místo něj nebo k němu jde použít NZBGet
+(`NZBGET_URL`, `NZBGET_PASSWORD`) pro releasy z Usenetu.
 
 ### Okamžitá kontrola nově stažených
 

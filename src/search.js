@@ -13,6 +13,7 @@ const { newId, stagingFor } = require('./store');
 const { fileState, minCodec } = require('./library');
 const { mergeCandidates, badDonorOf, badDonorsAmong, badDonorCode, badDonorLengthMin, neededLang, indexerFailing } = require('./merge');
 const W = require('./watch');
+const D = require('./donors');
 const LC = require('./langcheck');
 const { t } = require('./i18n');
 
@@ -337,7 +338,7 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
 
     if (!isMulti) {
       const lang = L.evaluateRelease(r.title, evalOpts);
-      const tier = L.tierOf(lang, item.origLang);
+      const tier = L.fileTier(lang, item.origLang);
       const verdict = judge(cur, tier, res, st, sc, { vc: C.codecOfTitle(r.title), want: wantCodec, langs: want });
       if (!verdict) { stats.notBetter++; continue; }
       const warnings = verdict.warnings;
@@ -371,7 +372,7 @@ function evaluateReleases(item, releases, ctx, { siblings } = {}) {
     let worsens = 0;
     for (const s of seasons) {
       const lang = langFor(s);
-      const tier = L.tierOf(lang, item.origLang);
+      const tier = L.fileTier(lang, item.origLang);
       seasonTiers[s] = tier;
       const sib = seasonItems[s];
       if (!sib) continue; // série, kterou v knihovně nemáme – v balíku je navíc
@@ -440,7 +441,7 @@ const slotOf = (code) => (code === L.primary() ? 'pri' : 'sec');
 function cutMatchCandidates(item, releases, ctx) {
   const st = ctx.store.settings;
   const cur = item.current;
-  if (item.app !== 'radarr' || !st.mergeEnabled || !ctx.qbit?.enabled || !stagingFor(st, item.app) || !L.audioVerified(cur)) return [];
+  if (item.app !== 'radarr' || !st.mergeEnabled || !D.anyClient(ctx) || !stagingFor(st, item.app) || !L.audioVerified(cur)) return [];
   const need = neededLang(item, W.wantOf(ctx.store, item));
   if (!need) return [];
   const needSlot = slotOf(need);
@@ -455,7 +456,7 @@ function cutMatchCandidates(item, releases, ctx) {
     const x = { r, lang, res: releaseRes(r), cut: L.editionOf(r.title) };
     const sizeGB = (r.size || 0) / 1024 ** 3;
     if (lang[needSlot]) {
-      if (r.protocol === 'usenet' || sizeGB > st.mergeMaxDonorGB) continue;
+      if (!D.canDownload(ctx, r) || sizeGB > st.mergeMaxDonorGB) continue;
       // Donor, který k souboru nesedí jen délkou, se k nové verzi hodit může; jiné selhání (mrtvý torrent) ne
       const bad = badDonorOf(ctx.store, item.key, r);
       if (bad && badDonorCode(bad) !== 'length') continue;
@@ -472,7 +473,7 @@ function cutMatchCandidates(item, releases, ctx) {
   // to nejde poznat), se zdravým počtem seedů a lepším zdrojem; pak víc seedů a menší stahování
   const big = (x) => Boolean(cur.truncated || !cur.size || (x.r.size || 0) >= cur.size * 0.7);
   const healthy = (x) => (Number(x.r.seeders) || 0) >= st.minSeeders * 3;
-  donors.sort((a, b) => Number(b.lang.pri && b.lang.sec) - Number(a.lang.pri && a.lang.sec) || conf(b.lang) - conf(a.lang) || seeds(b.r) - seeds(a.r) || a.r.size - b.r.size);
+  donors.sort((a, b) => Number(b.lang.pri && b.lang.sec) - Number(a.lang.pri && a.lang.sec) || conf(b.lang) - conf(a.lang) || D.seedRank(b.r) - D.seedRank(a.r) || a.r.size - b.r.size);
   bases.sort((a, b) => b.res - a.res || Number(big(b)) - Number(big(a)) || Number(healthy(b)) - Number(healthy(a)) || conf(b.lang) - conf(a.lang) ||
     L.qualityRank(b.r.quality) - L.qualityRank(a.r.quality) || seeds(b.r) - seeds(a.r) || a.r.size - b.r.size);
 
@@ -499,17 +500,18 @@ function cutMatchCandidate(item, b, d, { need, haveSlot, curCut, conf, st }) {
   else warnings.push(t('search.cut.warnOther', { cur: curCut.label, rel: b.cut.label, lang: L.label(need) }));
   warnings.push(t('search.cut.warnByTitle'));
   if (Number(b.r.seeders) < st.minSeeders * 3) warnings.push(t('search.warn.lowSeeds'));
-  if (Number(d.r.seeders) < st.minSeeders * 3) warnings.push(t('search.cut.warnDonorSeeds'));
-  const c = makeCandidate(b.r, { lang, tier: L.tierOf(lang, item.origLang), res: b.res, kind: 'cutmatch', warnings });
-  c.baseTier = L.tierOf(b.lang, item.origLang);
+  if (!D.isUsenet(d.r) && Number(d.r.seeders) < st.minSeeders * 3) warnings.push(t('search.cut.warnDonorSeeds'));
+  const c = makeCandidate(b.r, { lang, tier: L.fileTier(lang, item.origLang), res: b.res, kind: 'cutmatch', warnings });
+  c.baseTier = L.fileTier(b.lang, item.origLang);
   c.baseSize = c.size;
   c.size += d.r.size || 0;
-  c.seeders = c.seeders == null ? Number(d.r.seeders) || 0 : Math.min(c.seeders, Number(d.r.seeders) || 0);
+  if (!D.isUsenet(d.r)) c.seeders = c.seeders == null ? Number(d.r.seeders) || 0 : Math.min(c.seeders, Number(d.r.seeders) || 0);
   c.notes = [t('search.cut.note', {
     cut: b.cut.label, quality: c.quality, have: L.label(L.slotCode(haveSlot)), lang: L.label(need), title: d.r.title,
-    gb: ((d.r.size || 0) / 1024 ** 3).toFixed(1), seeders: d.r.seeders,
+    gb: ((d.r.size || 0) / 1024 ** 3).toFixed(1), alive: D.aliveText({ seeders: D.isUsenet(d.r) ? null : d.r.seeders, protocol: d.r.protocol, ageDays: D.ageDays(d.r) }),
   })];
-  c.donor = { guid: d.r.guid, indexerId: d.r.indexerId, indexer: indexerName(d.r), title: d.r.title, size: d.r.size || 0, seeders: Number(d.r.seeders) || 0, mergeLang: need, infoHash: d.r.infoHash || null };
+  c.donor = { guid: d.r.guid, indexerId: d.r.indexerId, indexer: indexerName(d.r), title: d.r.title, size: d.r.size || 0, seeders: D.seedersOf(d.r), mergeLang: need, infoHash: d.r.infoHash || null,
+    ...(D.isUsenet(d.r) ? { protocol: 'usenet', ageDays: D.ageDays(d.r) } : {}) };
   if (!cur.truncated) c.otherEdition = true;
   return c;
 }
@@ -594,7 +596,7 @@ function evaluateEpisodeSet(item, releases, ctx, { episodes, files }) {
     const res = releaseRes(r);
     if ((r.size || 0) / 1024 ** 3 / eps.length > st.maxEpisodeSizeGB) continue;
     const lang = L.evaluateRelease(r.title, { origLang: item.origLang, arrLangs: r.languages, localIndexer: isLocalIndexer(r.indexer, st) });
-    opts.push({ r, res, lang, tier: L.tierOf(lang, item.origLang), ids: eps.map((e) => e.id), nums: eps.map((e) => e.episodeNumber) });
+    opts.push({ r, res, lang, tier: L.fileTier(lang, item.origLang), ids: eps.map((e) => e.id), nums: eps.map((e) => e.episodeNumber) });
   }
   if (!opts.length) return null;
 
@@ -678,14 +680,14 @@ function evaluateEpisodeSet(item, releases, ctx, { episodes, files }) {
 // které chybí, ve vlastním torrentu. Video zůstává stávající, z torrentů se bere jen zvuková stopa (merge.js).
 function mergeSetPossible(ctx, item) {
   const st = ctx.store.settings;
-  return item.app === 'sonarr' && st.mergeEnabled && ctx.qbit?.enabled && stagingFor(st, item.app) && L.audioVerified(item.current) && !item.current.truncated
+  return item.app === 'sonarr' && st.mergeEnabled && D.anyClient(ctx) && stagingFor(st, item.app) && L.audioVerified(item.current) && !item.current.truncated
     && Boolean(neededLang(item, W.wantOf(ctx.store, item)));
 }
 
-// Torrent sady epizod (vybraný i záložní zdroj)
+// Donor jedné epizody ze sady (vybraný i záložní zdroj) – torrent nebo release z Usenetu
 const setSource = (o) => ({
   guid: o.r.guid, indexerId: o.r.indexerId, indexer: indexerName(o.r), title: o.r.title, size: o.r.size || 0,
-  seeders: Number(o.r.seeders) || 0, dualDonor: o.dual, infoHash: o.r.infoHash || null, downloadUrl: o.r.downloadUrl || null, magnetUrl: o.r.magnetUrl || null,
+  seeders: D.seedersOf(o.r), protocol: o.r.protocol, ageDays: D.ageDays(o.r), dualDonor: o.dual, infoHash: o.r.infoHash || null, downloadUrl: o.r.downloadUrl || null, magnetUrl: o.r.magnetUrl || null,
 });
 
 function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
@@ -701,7 +703,7 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
 
   const opts = [];
   for (const r of releases) {
-    if (r.fullSeason || r.protocol === 'usenet') continue;
+    if (r.fullSeason || !D.canDownload(ctx, r)) continue;
     const eps = (r.mappedEpisodeInfo || []).filter((e) => e.seasonNumber === item.season);
     if (!eps.length || (r.mappedSeasonNumber ?? r.seasonNumber) !== item.season) continue;
     const why = basicReject(r, ctx);
@@ -715,7 +717,7 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
   if (!opts.length) return null;
 
   // Každá epizoda bez jazyka musí mít donor; pořadí jako u donorů s celou sérií (mergeCandidates)
-  const seeds = (o) => Math.floor(Math.log2((Number(o.r.seeders) || 0) + 1));
+  const seeds = (o) => D.seedRank(o.r);
   // Šetřit data: rozhoduje velikost na epizodu, ale donory do 10 % od nejmenšího pro danou epizodu se berou jako
   // stejně velké – o drobném rozdílu (jiný tracker, zaokrouhlená velikost) rozhodnou seedy, ne pár MB.
   // Pevné kroky (po 250 MB) by na hranici kroku rozdělily i torrenty lišící se o desítky MB.
@@ -742,7 +744,8 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
   if (ctx.store.s.ignoredGuids[guid]) return null;
 
   const confidence = CONF_BY_RANK[Math.min(...parts.map((p) => CONF_RANK[p.lang.confidence]))];
-  const seeders = Math.min(...parts.map((p) => Number(p.r.seeders) || 0));
+  const torrents = parts.filter((p) => !D.isUsenet(p.r));
+  const seeders = D.minSeeders(parts.map((p) => p.r));
   const dual = parts.every((p) => p.dual);
   const nums = [...new Set(parts.flatMap((p) => p.nums))].sort((a, b) => a - b);
   const first = parts[0].r;
@@ -754,8 +757,8 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
     title: parts.length > 1 ? t('search.set.title', { count: nums.length, title: first.title, more: parts.length - 1 }) : first.title,
     size: parts.reduce((a, p) => a + (p.r.size || 0), 0),
     seeders,
-    leechers: Math.min(...parts.map((p) => Number(p.r.leechers) || 0)),
-    protocol: 'torrent',
+    leechers: torrents.length ? Math.min(...torrents.map((p) => Number(p.r.leechers) || 0)) : null,
+    protocol: torrents.length ? 'torrent' : 'usenet',
     quality: item.current.quality,            // video zůstává stávající
     res: item.current.res,
     qrank: item.current.qrank,
@@ -764,17 +767,17 @@ function evaluateMergeSet(item, releases, ctx, { episodes, files }) {
     sec: true,
     confidence,
     notes: [t('search.mset.note', { lang: L.label(need), quality: item.current.quality }),
-      t('search.mset.episodes', { eps: epRanges(nums) }),
+      t(D.setKey('search.mset.episodes', parts.map((p) => p.r)), { eps: epRanges(nums) }),
       ...(dual ? [t('search.mset.dual', { p: L.label(L.primary()), s: L.label(L.secondary()) })] : [])],
     kind: 'merge',
     mergeLang: need,
     dualDonor: dual,
-    warnings: seeders < st.minSeeders * 3 ? [t('search.warn.lowSeeds')] : [],
+    warnings: seeders != null && seeders < st.minSeeders * 3 ? [t('search.warn.lowSeeds')] : [],
     otherCut: false,
     ageDays: Math.max(...parts.map((p) => Math.round(p.r.ageHours != null ? p.r.ageHours / 24 : p.r.age || 0))),
     infoUrl: parts.length === 1 ? first.infoUrl || first.commentUrl || null : null,
     parts: parts.map((p) => ({
-      ...setSource(p), protocol: p.r.protocol, episodeIds: p.ids, episodes: p.nums, alts: (p.alts || []).map(setSource),
+      ...setSource(p), episodeIds: p.ids, episodes: p.nums, alts: (p.alts || []).map(setSource),
     })),
     searchedAt: Date.now(),
   };
@@ -887,7 +890,7 @@ function upsertGroupProposal(ctx, item, fresh, { reason, silent }) {
     candidates: list,
     kind: list[0].kind,
   });
-  store.log('info', t('search.proposalMulti', { label: p.label, tier: L.tierLabel(list[0].tier), quality: list[0].quality, seeders: list[0].seeders ?? '?', title: list[0].title, reason }));
+  store.log('info', t('search.proposalMulti', { label: p.label, tier: L.tierLabel(list[0].tier), quality: list[0].quality, alive: D.candidateAlive(list[0]), title: list[0].title, reason }));
 
   const improved = !prevBest || list[0].tier > prevBest.tier || list[0].res > prevBest.res
     || list[0].targetSeasons.length > prevBest.targetSeasons.length;
@@ -957,7 +960,8 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
 
   const label = itemLabel(item);
   const groupProposal = item.app === 'sonarr' ? upsertGroupProposal(ctx, item, multi, { reason, silent }) : null;
-  const existing = Object.values(store.s.proposals).find((p) => p.itemKey === item.key && !p.groupKey && p.status === 'pending');
+  // (ne návrh prvního stažení, firstgrab.js: web ho neukazuje, upgrade by v něm zmizel)
+  const existing = Object.values(store.s.proposals).find((p) => p.itemKey === item.key && !p.groupKey && !p.first && p.status === 'pending');
 
   if (!top.length) {
     if (existing) {
@@ -991,7 +995,7 @@ async function searchItem(ctx, item, { reason = t('search.reason.schedule'), sil
     candidates: top,
     kind: top[0].kind,
   });
-  store.log('info', t('search.proposal', { label, tier: L.tierLabel(top[0].tier), quality: top[0].quality + (top[0].kind === 'codec' ? ` ${top[0].vcodecName}` : ''), seeders: top[0].seeders ?? '?', title: top[0].title, reason }));
+  store.log('info', t('search.proposal', { label, tier: L.tierLabel(top[0].tier), quality: top[0].quality + (top[0].kind === 'codec' ? ` ${top[0].vcodecName}` : ''), alive: D.candidateAlive(top[0]), title: top[0].title, reason }));
   store.save();
 
   if (silent) return { proposal, groupProposal, candidates: top };

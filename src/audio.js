@@ -44,6 +44,13 @@ function parseFps(r) {
   return b ? a / b : a || 0;
 }
 
+// Seconds of one track; MKV has it only as a tag ("01:44:59.680000000", also DURATION-eng). 0 = not known
+function streamDuration(s) {
+  const tag = Object.entries(s.tags || {}).find(([k]) => /^DURATION(-|$)/i.test(k))?.[1];
+  const m = String(tag || '').match(/^(\d+):(\d\d):(\d\d(?:\.\d+)?)$/);
+  return Number(s.duration) || (m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0);
+}
+
 async function probe(file) {
   const out = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file], { timeoutMs: 60_000 });
   const d = JSON.parse(out);
@@ -56,6 +63,7 @@ async function probe(file) {
     channels: s.channels,
     sampleRate: Number(s.sample_rate) || 0,
     bitRate: Number(s.bit_rate) || Number(s.tags?.BPS) || Number(s.tags?.['BPS-eng']) || 0,
+    duration: streamDuration(s),
     title: s.tags?.title || '',
     default: Boolean(s.disposition?.default),
     ...streamLang(s),
@@ -355,6 +363,10 @@ function tightestCluster(offsets, toleranceMs) {
   return best;
 }
 
+// A peak this clear is no chance. Measured on real films: tracks that don't belong together stay below 7, and
+// those that do are mostly above 15
+const CLEAR_Z = 12;
+
 /**
  * Výsledek z naměřených míst ({ at, offsetMs, z }, v pořadí podle času).
  * `anchors` = kolik míst se mělo měřit; při předčasném ukončení jich je v results míň.
@@ -367,7 +379,12 @@ function syncVerdict(results, { anchors = results.length, minZ = 7, toleranceMs 
   const sorted = valid.map((r) => r.offsetMs).sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)];
   const agree = valid.filter((r) => Math.abs(r.offsetMs - median) <= toleranceMs);
-  if (agree.length < minValid) {
+  // Most of the film can fit and the rest still be out of sync: a cut near the end leaves 6 of 8 points in
+  // agreement. A clear match somewhere else, or two weaker ones at the same place, is no measuring error.
+  // Only far away: a point a little off is let through as before, the check of the result allows 80 ms too
+  const apart = valid.filter((r) => Math.abs(r.offsetMs - median) > toleranceMs * 3);
+  const cut = apart.some((r) => r.z >= CLEAR_Z || apart.some((o) => o !== r && Math.abs(o.offsetMs - r.offsetMs) <= toleranceMs));
+  if (agree.length < minValid || cut) {
     const spread = sorted[sorted.length - 1] - sorted[0];
     const drift = valid.length >= 2 && Math.abs(valid[valid.length - 1].offsetMs - valid[0].offsetMs) > toleranceMs * 3 &&
       valid.every((r, i) => i === 0 || r.offsetMs >= valid[i - 1].offsetMs - toleranceMs) ? I18N.t('sync.verdict.drift') : I18N.t('sync.verdict.otherCut');

@@ -87,7 +87,7 @@ test('nová verze: ohlásí se jednou – zvonek, kanály, přehled pro web', as
   assert.strictEqual(n[0].kind, 'update');
   assert.strictEqual(n[0].title, 'Je dostupný Updaterr 1.4.0');
   assert.match(n[0].text, /^Máš 1\.3\.1\. More dub languages · Update notification/);
-  assert.deepStrictEqual(n[0].link, { whatsnew: true });
+  assert.deepStrictEqual(n[0].link, { whatsnew: true, tab: 'settings' });
 
   assert.strictEqual(sent.length, 1);
   assert.match(sent[0], /Vyšel <b>Updaterr 1\.4\.0<\/b> \(máš 1\.3\.1\)/);

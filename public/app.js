@@ -139,7 +139,6 @@ const S = {
   lib: { q: '', app: lsGet('lib.app', ''), tier: '', status: '', watched: false, desync: false, unverified: false, wrong: false, sort: lsGet('lib.sort', { key: 'tier', dir: 1 }), limit: 200 },
   backups: null,
   grabbing: {},          // návrh → guid kandidáta, jehož schválení z tohohle okna ještě běží
-  bkDraft: {},           // rozepsaná retence záloh (nepřepisovat při obnovení)
   logLevel: 'all',
   logQ: '',
   act: { f: lsGet('act.f', 'all'), q: '', open: new Set(), limit: 60 },
@@ -282,8 +281,15 @@ async function openWhatsNew() {
 // ===================================================================================
 // Návrhy
 // ===================================================================================
+// Donor z Usenetu nemá seedy – místo nich se ukazuje stáří. Výměna celého souboru zůstává, jak byla.
+const hasUsenet = (c) => (c.parts || []).some((x) => x.protocol === 'usenet');
+const usenetDonor = (c) => c.seeders == null && ((c.kind === 'merge' && c.protocol === 'usenet') || c.donor?.protocol === 'usenet');
+const seedCell = (c, label) => (usenetDonor(c)
+  ? `<span class="num">${c.ageDays ?? '–'}</span><small>${t('option.usenetAge')}</small>`
+  : `<span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span><small>${label}</small>`);
+
 function kindBadge(c) {
-  const setChip = c.set ? `<span class="chip">${icon('layers')}${t('kind.set', { count: c.parts?.length || 1 })}</span>` : '';
+  const setChip = c.set ? `<span class="chip">${icon('layers')}${t(c.kind === 'merge' && hasUsenet(c) ? 'kind.set.usenet' : 'kind.set', { count: c.parts?.length || 1 })}</span>` : '';
   if (c.kind === 'merge') return `<span class="chip accent">${icon('merge')}${t(c.altAudio ? 'kind.mergeAlt' : 'kind.merge', { lang: langLabel(c.mergeLang) })}</span>${setChip}`;
   if (c.set) return setChip;
   if (c.seasons?.length > 1) return `<span class="chip">${icon('layers')}${t('kind.pack', { from: c.seasons[0], to: c.seasons[c.seasons.length - 1] })}</span>`;
@@ -329,9 +335,9 @@ function optionRow(p, c, i, pending) {
     </div>
     <div class="o-right">
       <div class="o-metrics">
-        <div class="m"><span class="seeds ${seedClass(c.seeders)}">${c.seeders ?? '–'}</span><small>${multiPart ? t('option.minSeeds') : t('option.seeds')}</small></div>
+        <div class="m">${seedCell(c, multiPart ? t('option.minSeeds') : t('option.seeds'))}</div>
         <div class="m"><span class="num">${gb(c.size)}</span><small>${merge ? t('option.toDownload') : multiPart || c.kind === 'cutmatch' ? t('option.total') : t('option.size')}</small></div>
-        <div class="m"><span>${esc(c.indexer)}</span><small>${c.ageDays != null ? t(multiPart ? 'option.oldest' : 'option.age', { n: c.ageDays }) : ''}</small></div>
+        <div class="m"><span>${esc(c.indexer)}</span><small>${c.ageDays != null && !usenetDonor(c) ? t(multiPart ? 'option.oldest' : 'option.age', { n: c.ageDays }) : ''}</small></div>
       </div>
       <div class="o-actions">${action}</div>
     </div>
@@ -680,7 +686,6 @@ function renderLibrary(full = true) {
         </div>
       </div>
       <div class="stats" id="lib-stats"></div>
-      <div class="dist" id="lib-dist"></div>
       <div class="listen" id="lib-listen" hidden></div>
       <div class="toolbar" style="margin-bottom:12px">
         <label class="search"><span class="sr-only">${t('common.search')}</span>${icon('search')}<input class="input" id="lib-q" type="search" placeholder="${t('library.searchPlaceholder')}" value="${esc(L.q)}"></label>
@@ -725,7 +730,6 @@ function renderLibrary(full = true) {
     </div>
     <div class="attn" role="group" aria-label="${t('library.attnLabel')}">${attn.filter((x) => x[3] || x[1]).map(([act, on, label, n, cls]) => `<button type="button" class="attn-chip ${cls}" data-act="${act}" aria-pressed="${Boolean(on)}">${esc(label)} <b>${n}</b></button>`).join('')}
       <span class="muted small attn-sync" title="${esc(sc.checking ? t('library.measuringNow', { name: sc.checking }) : sc.enabled === false ? t('library.stat.syncOff') : t('library.stat.syncInfo', LP))}">${measurable ? t('library.stat.measured', { n: measured, total: measurable }) : ''}</span></div>`;
-  $('#lib-dist').innerHTML = '';
   $$('#lib-table th[data-sort]').forEach((th) => {
     th.innerHTML = th.textContent.replace(/[↑↓]/g, '').trim() + (L.sort.key === th.dataset.sort ? ` <span class="arrow">${L.sort.dir > 0 ? '↑' : '↓'}</span>` : '');
     th.setAttribute('aria-sort', L.sort.key === th.dataset.sort ? (L.sort.dir > 0 ? 'ascending' : 'descending') : 'none');
@@ -798,7 +802,9 @@ function renderDrawer() {
   const d = $('#drawer');
   const it = S.items.find((x) => x.key === S.drawer);
   if (!S.drawer || !it) { closeDrawer(); return; }
-  const focused = document.activeElement?.dataset?.act;
+  // Celá sada data-* atributů: data-act sdílí všechna tlačítka skupiny, fokus by přeskočil na první z nich
+  const focused = Object.entries(document.activeElement?.dataset || {})
+    .map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}="${CSS.escape(v)}"]`).join('');
   const c = it.current;
   const lr = it.lastResult;
   const w = it.watch;
@@ -878,7 +884,7 @@ function renderDrawer() {
           : `<button class="btn ghost danger" data-act="ignore" data-key="${esc(it.key)}">${icon('ban')}${t('drawer.ignore')}</button>`}
       </div>
     </div>`;
-  if (focused) $(`[data-act="${focused}"]`, d)?.focus();
+  if (focused) $(focused, d)?.focus();
 }
 function syncSection(it) {
   const sy = it.sync;
@@ -1084,7 +1090,7 @@ function jobDetail(j, tries) {
       ${kind}
       ${j.first ? `<span>${t('activity.noFileYet')}</span>` : `<span>${tierChip(j.prev?.tier)} ${esc(j.prev?.quality || '')}</span>`}${icon('arrow')}<span>${result} ${esc(j.result?.quality || (merge ? j.prev?.quality : c.quality) || '')}</span>
       ${c.indexer ? `<span>${esc(c.indexer)}</span>` : ''}
-      ${c.seeders != null ? `<span class="seeds ${seedClass(c.seeders)}">${c.seeders} ${t('option.seeds')}</span>` : ''}
+      ${c.seeders != null ? `<span class="seeds ${seedClass(c.seeders)}">${c.seeders} ${t('option.seeds')}</span>` : usenetDonor(c) && c.ageDays != null ? `<span>${t('activity.usenetAge', { n: c.ageDays })}</span>` : ''}
       <span>${gb(j.size || c.size)}</span>
       <span title="${esc(fullDate(j.grabbedAt))}">${t('activity.sent', { ago: ago(j.grabbedAt) })}</span>
       ${!j.active && j.finishedAt ? `<span title="${esc(fullDate(j.finishedAt))}">${t('activity.finished', { ago: ago(j.finishedAt) })}</span>` : ''}
@@ -1270,9 +1276,6 @@ function backupCard(b) {
 function renderBackups() {
   const o = S.backups;
   if (!o) return;
-  const days = S.bkDraft.days ?? o.keepBackupDays;
-  const maxGB = S.bkDraft.maxGB ?? o.maxBackupGB;
-  const delVer = S.bkDraft.delVer ?? o.deleteVerified;
   const shared = o.size - o.exclusive;
   const toReview = o.backups.filter((b) => b.check?.status === 'review');
   const rest = o.backups.filter((b) => b.check?.status !== 'review');
@@ -1301,34 +1304,7 @@ function renderBackups() {
 async function loadBackups(force = false) {
   const o = await api('GET', 'backups');
   S.backups = o;
-  // Rozepsanou retenci nepřekreslovat (přišel by fokus i rozepsané číslo)
-  const editing = ['bk-days', 'bk-max'].includes(document.activeElement?.id);
-  if ((changed('backups', o) || force) && !editing) renderBackups();
-}
-
-async function saveRetention(btn) {
-  const o = S.backups;
-  const body = { keepBackupDays: Number(S.bkDraft.days ?? o.keepBackupDays), maxBackupGB: Number(S.bkDraft.maxGB ?? o.maxBackupGB), deleteVerified: Boolean(S.bkDraft.delVer ?? o.deleteVerified) };
-  // Prázdné pole by bylo Number('') = 0 = "smazat hned"
-  if ([S.bkDraft.days, S.bkDraft.maxGB].some((v) => String(v ?? 'x').trim() === '')
-    || ![body.keepBackupDays, body.maxBackupGB].every((n) => Number.isFinite(n) && n >= 0)) return toast(t('err.nonNegative'), { error: true });
-  return busy(btn, async () => {
-    const { removed } = await api('POST', 'backups/retention', { ...body, dryRun: true });
-    if (removed.length) {
-      const free = removed.reduce((s, r) => s + r.exclusive, 0);
-      const ok = await confirmDialog({
-        title: t('confirm.retention.title', { count: removed.length }),
-        text: t('confirm.retention.text', { list: removed.map((r) => `${r.label} (${{ age: t('confirm.retention.older'), verified: t('confirm.retention.verified'), size: t('confirm.retention.overLimit') }[r.why]})`).join(', '), size: free ? gb(free) : '0 GB' }),
-        ok: t('confirm.retention.ok'), danger: true,
-      });
-      if (!ok) return;
-    }
-    const r = await api('POST', 'backups/retention', body);
-    if (S.settings) S.settings.settings = r.settings;
-    S.bkDraft = {};
-    toast(r.removed.length ? t('toast.retentionDeleted', { count: r.removed.length }) : t('toast.retentionSaved'));
-    await loadBackups(true);
-  });
+  if (changed('backups', o) || force) renderBackups();
 }
 
 // ===================================================================================
@@ -1402,6 +1378,7 @@ const SETTINGS_UI = [
       { title: t('settings.lang.group.dub'), live: 'ladder', fields: [
         { k: 'language', label: t('settings.field.language.label'), help: t('settings.field.language.help'), kind: 'lang' },
         { k: 'secondLanguage', label: t('settings.field.secondLanguage.label'), help: t('settings.field.secondLanguage.help'), kind: 'lang' },
+        { k: 'originalCounts', label: t('settings.field.originalCounts.label'), help: t('settings.field.originalCounts.help') },
         { k: 'extraLanguages', label: t('settings.field.extraLanguages.label'), help: t('settings.field.extraLanguages.help'), kind: 'list' },
       ] },
       { title: t('settings.lang.group.local'), fields: [
@@ -1483,7 +1460,7 @@ const SETTINGS_UI = [
     meta: () => TORRENT_MODE.find((o) => o[4](modeVals(TORRENT_KEYS, setVal)))?.[1] || '',
     groups: [
       { title: t('settings.torrents.group.mode'), live: 'indexers', fields: [
-        { k: 'mergeDeleteDonor', keys: TORRENT_KEYS, kind: 'mode', need: 'qbit', label: t('settings.field.torrentMode.label'), help: t('settings.field.torrentMode.help'), options: TORRENT_MODE },
+        { k: 'mergeDeleteDonor', keys: TORRENT_KEYS, kind: 'mode', need: 'donor', label: t('settings.field.torrentMode.label'), help: t('settings.field.torrentMode.help'), options: TORRENT_MODE },
       ] },
       { title: t('settings.download.group.qbit'), live: 'stalls', fields: [
         { k: 'qbitStopStalled', label: t('settings.field.qbitStopStalled.label'), help: t('settings.field.qbitStopStalled.help'), need: 'qbit' },
@@ -1505,7 +1482,7 @@ const SETTINGS_UI = [
       ] },
     ] },
   { id: 'merge', grp: 'files', icon: 'merge', title: t('settings.merge.title'), nav: t('settings.merge.nav'), lead: t('settings.merge.lead'),
-    master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'qbit' },
+    master: { k: 'mergeEnabled', label: t('settings.field.mergeEnabled.label'), help: t('settings.field.mergeEnabled.help'), need: 'donor' },
     groups: [
       { title: t('settings.merge.group.scope'), fields: [
         { k: 'mergeOnly', label: t('settings.field.mergeOnly.label'), help: t('settings.field.mergeOnly.help'), kind: 'choice', dep: 'mergeEnabled', options: [
@@ -1572,6 +1549,8 @@ const SETTINGS_UI = [
 const SET_FIELDS = SETTINGS_UI.flatMap((s) => [...(s.master ? [{ ...s.master, sec: s.id }] : []), ...(s.groups || []).flatMap((g) => g.fields.map((f) => ({ ...f, sec: s.id })))]);
 const SET_NEEDS = {
   qbit: [() => S.ov?.qbit && S.ov?.versions?.qbit, t('settings.need.qbit')],
+  // Slučování stop: stačí jeden klient, ze kterého se dá stáhnout donor
+  donor: [() => (S.ov?.qbit && S.ov?.versions?.qbit) || (S.ov?.nzbget && S.ov?.versions?.nzbget), t('settings.need.donor')],
   speech: [() => S.ov?.speech, t('settings.need.speech')],
   notify: [() => S.ov?.notify?.telegram || S.ov?.notify?.ntfy, t('settings.need.notify')],
 };
@@ -1583,7 +1562,7 @@ const modeOf = (f, get = setVal) => f.options.find((o) => o[4](modeVals(f.keys, 
 // Stav připojení pro souhrn „5/7“ v menu (stejné pořadí jako karty v sekci Připojení)
 const connStates = () => {
   const ov = S.ov || {};
-  return [ov.radarr, ov.sonarr, ov.qbit && ov.versions?.qbit, ov.speech, ov.gpu?.lastCheck?.ok, ov.notify?.telegram, ov.notify?.ntfy].map(Boolean);
+  return [ov.radarr, ov.sonarr, ov.qbit && ov.versions?.qbit, ...(ov.nzbget ? [ov.versions?.nzbget] : []), ov.speech, ov.gpu?.lastCheck?.ok, ov.notify?.telegram, ov.notify?.ntfy].map(Boolean);
 };
 const needOk = (f) => !f.need || !!SET_NEEDS[f.need][0]();
 S.needLeft = lsGet('needLeft', []);
@@ -1708,7 +1687,8 @@ function connSection() {
     <div class="conn-grid">
       ${arr(ov.radarr, 'Radarr', 'radarr')}
       ${arr(ov.sonarr, 'Sonarr', 'sonarr')}
-      ${connRow(!ov.qbit ? 'off' : v.qbit ? 'ok' : 'err', 'download', 'qBittorrent', !ov.qbit ? t('conn.qbitMissing', { env: env('QBIT_PASSWORD') }) : v.qbit ? t('conn.version', { v: esc(v.qbit) }) : t('conn.noResponse'), t('settings.merge.nav'))}
+      ${connRow(!ov.qbit ? 'off' : v.qbit ? 'ok' : 'err', 'download', 'qBittorrent', !ov.qbit ? t(ov.nzbget ? 'conn.qbitOptional' : 'conn.qbitMissing', { env: env('QBIT_PASSWORD') }) : v.qbit ? t('conn.version', { v: esc(v.qbit) }) : t('conn.noResponse'), t('settings.merge.nav'))}
+      ${connRow(!ov.nzbget ? 'off' : v.nzbget ? 'ok' : 'err', 'download', 'NZBGet', !ov.nzbget ? t('conn.nzbgetMissing', { env: env('NZBGET_URL') }) : v.nzbget ? t('conn.version', { v: esc(v.nzbget) }) : t('conn.noResponse'), t('settings.merge.nav'))}
       ${connRow(ov.speech ? 'ok' : 'off', 'mic', t('conn.speech'), ov.speech ? t('conn.speechOk') : t('conn.speechMissing'), `whisper ${t('common.language')}`)}
       ${gpuConnRow(ov.gpu)}
       ${connRow(ov.notify?.telegram ? 'ok' : 'off', 'bell', 'Telegram', ov.notify?.telegram ? t('conn.telegramOk') : `${env('TELEGRAM_BOT_TOKEN')} + ${env('TELEGRAM_CHAT_ID')}`, notif)}
@@ -2088,7 +2068,7 @@ async function act(btn, e) {
       if (c.kind === 'merge' && c.set) {
         const ok = await confirmDialog({
           title: t('confirm.mergeSet.title'),
-          text: t('confirm.mergeSet.text', { torrents: t('count.torrents', { count: c.parts.length }), size: gb(c.size), lang: langLabel(c.mergeLang) }),
+          text: t('confirm.mergeSet.text', { torrents: t(hasUsenet(c) ? 'count.releases' : 'count.torrents', { count: c.parts.length }), size: gb(c.size), lang: langLabel(c.mergeLang) }),
           ok: t('option.addAudio'),
         });
         if (!ok) return undefined;
@@ -2325,7 +2305,6 @@ async function act(btn, e) {
       renderSettings();
     }, t('common.testing'));
     case 'bkrefresh': return busy(btn, () => loadBackups(true), '');
-    case 'bkretention': return saveRetention(btn);
     case 'bkverify': return busy(btn, async () => {
       const r = await api('POST', `backups/${encodeURIComponent(d.id)}/verify`);
       toast(r.removed?.some((x) => x.id === d.id) ? t('toast.verifyDeleted')
@@ -2460,7 +2439,7 @@ async function refreshTab() {
         if (!S.langs) S.langs = await api('GET', 'languages');
         if (!Object.keys(S.draft).length) {
           S.settings = await api('GET', 'settings');
-          if (changed('settings', [S.settings, S.ov?.versions, S.ov?.qbit, S.ov?.notify, S.ov?.speech, S.ov?.gpu?.enabled, S.ov?.gpu?.lastCheck?.at])) renderSettings();
+          if (changed('settings', [S.settings, S.ov?.versions, S.ov?.qbit, S.ov?.nzbget, S.ov?.notify, S.ov?.speech, S.ov?.gpu?.enabled, S.ov?.gpu?.lastCheck?.at])) renderSettings();
         }
         break;
       default:

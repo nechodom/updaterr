@@ -27,3 +27,41 @@ test('poslech: úroveň se počítá podle aktuálních jazyků, ne podle ulože
     L.configure({ primary: 'cs', secondary: 'en' });
   }
 });
+
+test('poslech: stopy za čtvrtou platí podle značky – dabing v páté stopě z položky nezmizí', async () => {
+  const A = require('../src/audio');
+  const S = require('../src/speech');
+  const { checkFile } = require('../src/langcheck');
+  const { probe } = A;
+  const { detectStream } = S;
+  L.configure({ primary: 'cs', secondary: 'en' });
+  A.probe = async () => ({ file: '/x/film.mkv', duration: 6000, startTime: 0, audio: ['en', 'de', 'fr', null, 'cs'].map((lang, i) => ({ index: i + 1, lang })) });
+  S.detectStream = async (file, index) => ({ lang: [null, 'en', 'de', 'fr', 'es'][index], confidence: 0.9, samples: 3 });
+  try {
+    const r = await checkFile({ id: 1, path: '/x/film.mkv' }, 'en');
+    assert.strictEqual(r.tier, 3);
+    assert.strictEqual(r.tracks.length, 5);
+    assert.strictEqual(r.tracks[4].used, 'cs');
+    assert.strictEqual(r.tracks[4].detected, null, 'pátou stopu nikdo neposlouchal');
+  } finally {
+    Object.assign(A, { probe });
+    Object.assign(S, { detectStream });
+  }
+});
+
+test('poslech: výpadek Radarru/Sonarru položku neoznačí jako neúspěšnou a nechá ji ve frontě', async () => {
+  const { LangChecker } = require('../src/langcheck');
+  const item = { key: 'radarr:1', title: 'Film', current: { fileIds: [1] } };
+  const lc = new LangChecker({ store: { settings: {}, s: { items: { 'radarr:1': item }, proposals: {} }, save() {}, log() {} } });
+  const entry = { key: item.key };
+  lc.queue.items.push(entry);
+  lc.verify = async () => { throw new Error('fetch failed'); };
+  await lc.check(item, 'test', entry);
+  assert.strictEqual(item.langCheck, undefined);
+  assert.deepStrictEqual(lc.queue.items, [entry]);
+  assert.ok(lc.retryAt > Date.now());
+  lc.verify = async () => { throw new Error('soubor nejde přečíst'); };
+  await lc.check(item, 'test', entry);
+  assert.ok(item.langCheck.error);
+  assert.deepStrictEqual(lc.queue.items, []);
+});

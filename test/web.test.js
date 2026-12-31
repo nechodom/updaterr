@@ -75,7 +75,7 @@ test('Nastavení: každé nastavení je ve webu právě jednou a má svou skupin
   const app = pub('app.js');
   const ui = app.slice(app.indexOf('const TORRENT_KEYS'), app.indexOf('const SET_FIELDS'));
   // Jen z .env / docker-compose, ve webu se nenastavují
-  const envOnly = ['stagingDir', 'stagingDirRadarr', 'stagingDirSonarr', 'qbitCategory'];
+  const envOnly = ['stagingDir', 'stagingDirRadarr', 'stagingDirSonarr', 'qbitCategory', 'nzbgetCategory'];
   for (const k of Object.keys(DEFAULT_SETTINGS)) {
     const n = (ui.match(new RegExp(`'${k}'`, 'g')) || []).length;
     if (envOnly.includes(k)) assert.strictEqual(n, 0, `${k} se ve webu nenastavuje`);
@@ -126,4 +126,23 @@ test('přepínač vzhledu: původní web je úplný, oba mají tlačítko a serv
   const re = /(?:^|;\s*)ui=classic(?:;|$)/;
   assert.ok(re.test('a=1; ui=classic') && re.test('ui=classic; b=2'));
   assert.ok(!re.test('ui=classical') && !re.test('xui=classic') && !re.test('ui=new'));
+});
+
+test('texty: angličtina a čeština mají stejné klíče a stejné proměnné, každý použitý klíč pro Usenet existuje', () => {
+  const root = path.join(__dirname, '..');
+  const vars = (v) => [...new Set((typeof v === 'object' ? Object.values(v) : [v]).flatMap((x) => x.match(/\{\w+\}/g) || []))].sort();
+  const load = (d, l) => JSON.parse(fs.readFileSync(path.join(root, d, `${l}.json`), 'utf8'));
+  for (const d of ['src/locales', 'public/locales', 'public-classic/locales']) {
+    const [en, cs] = [load(d, 'en'), load(d, 'cs')];
+    assert.deepStrictEqual(Object.keys(cs).sort(), Object.keys(en).sort(), d);
+    for (const k of Object.keys(en).filter((x) => /usenet|nzb|^donor\.|^merge\.set\./i.test(x))) assert.deepStrictEqual(vars(cs[k]), vars(en[k]), `${d}: ${k}`);
+  }
+  const en = load('src/locales', 'en');
+  const code = ['nzbget', 'usenet', 'donors', 'merge', 'search', 'server', 'notify'].map((f) => fs.readFileSync(path.join(root, 'src', `${f}.js`), 'utf8')).join('\n');
+  for (const [, k] of code.matchAll(/\bt\('([a-z][\w.]+)'/gi)) assert.ok(k in en, k);
+  for (const [, k] of code.matchAll(/setKey\('([\w.]+)'/g)) assert.ok(k in en && `${k}.usenet` in en, k);
+  const { verdict } = require('../src/nzbget');
+  for (const s of ['FAILURE/PAR', 'FAILURE/UNPACK', 'FAILURE/HEALTH', 'FAILURE/BAD', 'FAILURE/SCAN', 'FAILURE/MOVE', 'WARNING/PASSWORD', 'WARNING/SPACE', 'DELETED/DUPE', 'X/Y']) {
+    assert.ok(`nzbget.why.${verdict({ Status: s }).why}` in en, s);
+  }
 });

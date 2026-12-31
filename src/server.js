@@ -15,6 +15,9 @@ const LC = require('./langcheck');
 const speech = require('./speech');
 const gpu = require('./gpu');
 const { QbitClient } = require('./qbit');
+const { NzbgetClient } = require('./nzbget');
+const { UsenetDonors } = require('./usenet');
+const { anyClient } = require('./donors');
 const { StallGuard } = require('./stalled');
 const { TorrentCleanup } = require('./cleanup');
 const { Seeding, criteriaOf } = require('./seeding');
@@ -53,7 +56,7 @@ const store = new Store(env.DATA_DIR || path.join(__dirname, '..', 'data'));
 
 // Jazyky a jazyk textů podle nastavení (po načtení a po každém uložení nastavení)
 function applyLanguages() {
-  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages });
+  L.configure({ primary: store.settings.language, secondary: store.settings.secondLanguage, extra: store.settings.extraLanguages, originalCounts: store.settings.originalCounts });
   I18N.setLocale(I18N.resolveLocale(store.settings.uiLanguage, L.primary()));
 }
 applyLanguages();
@@ -63,9 +66,11 @@ const ctx = {
   sonarr: new ArrClient('sonarr', env.SONARR_URL, apiKey('SONARR')),
 };
 ctx.qbit = new QbitClient({ url: env.QBIT_URL, username: env.QBIT_USERNAME || 'admin', password: env.QBIT_PASSWORD });
+ctx.nzbget = new NzbgetClient({ url: env.NZBGET_URL, username: env.NZBGET_USERNAME, password: env.NZBGET_PASSWORD });
 ctx.notify = new Notifier(ctx, env);
 ctx.inbox = new Inbox(store);
 store.onLog = (entry) => ctx.inbox.fromLog(entry);
+if (store.loadNote) ctx.inbox.fromLog({ level: 'error', msg: store.loadNote }); // stav obnovený ze zálohy / poškozený
 ctx.searcher = new Searcher(ctx);
 ctx.downloads = new Downloads(ctx);
 ctx.merger = new Merger(ctx);
@@ -73,6 +78,7 @@ ctx.dubsync = new DubSync(ctx);
 ctx.langChecker = new LC.LangChecker(ctx);
 ctx.stallGuard = new StallGuard(ctx);
 ctx.seeding = new Seeding(ctx);
+ctx.usenet = new UsenetDonors(ctx);
 ctx.torrentCleanup = new TorrentCleanup(ctx);
 ctx.backups = new Backups(ctx);
 ctx.firstGrab = new FirstGrab(ctx);
@@ -147,6 +153,7 @@ function overview() {
     radarr: ctx.radarr.enabled, sonarr: ctx.sonarr.enabled,
     notify: { telegram: ctx.notify.telegram, ntfy: ctx.notify.ntfy },
     qbit: ctx.qbit.enabled,
+    nzbget: ctx.nzbget.enabled,
     speech: speech.available(),
     gpu: { ...gpu.summary(store.settings.useGpu), checking: gpuChecking, lastCheck: store.s.gpuCheck },
     versions: ctx.versions,
@@ -211,7 +218,7 @@ route('GET', '/api/proposals', () => Object.values(store.s.proposals)
   }))
   .sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || String(b.updatedAt).localeCompare(String(a.updatedAt))));
 route('GET', '/api/downloads', () => allJobs().sort((a, b) => (b.active - a.active) || b.grabbedAt - a.grabbedAt).slice(0, 200)
-  .map((j) => ({ ...j, candidate: publicCand(j.candidate), offerPending: store.s.proposals[j.offerProposalId]?.status === 'pending' })));
+  .map((j) => ({ ...j, candidate: publicCand(j.candidate), ...(j.parts && { parts: j.parts.map(publicCand) }), offerPending: store.s.proposals[j.offerProposalId]?.status === 'pending' })));
 route('GET', '/api/log', () => store.s.log.slice(-400).reverse());
 route('GET', '/api/settings', () => ({ settings: store.settings, defaults: DEFAULT_SETTINGS }));
 // Jazyky, které jde vybrat (názvy si UI přeloží samo přes Intl.DisplayNames), a jazyky textů UI
@@ -243,6 +250,7 @@ route('PUT', '/api/settings', async (req) => {
   if (sec && !LANGS.get(sec)) throw new Error(I18N.t('settings.err.unknownLanguage', { code: sec }));
   if (pri && pri === sec) throw new Error(I18N.t('settings.err.sameLanguages'));
   const extraBefore = store.settings.extraLanguages;
+  const originalBefore = store.settings.originalCounts;
   if ('extraLanguages' in body) {
     const bad = L.parseLangList(body.extraLanguages).unknown;
     if (bad.length) throw new Error(I18N.t('settings.err.unknownLanguage', { code: bad.join(', ') }));
@@ -266,10 +274,12 @@ route('PUT', '/api/settings', async (req) => {
     }
     syncLibrary(ctx).catch((e) => store.log('warn', e.message));
   }
+  // The languages of a file mean something else now: work them out again
+  if (!langsChanged && store.settings.originalCounts !== originalBefore) syncLibrary(ctx).catch((e) => store.log('warn', e.message));
   store.save();
   store.log('info', I18N.t('server.settingsSaved'));
   // Nová retence záloh platí hned, i pro stávající zálohy
-  if (retentionKeys() !== backupRetention) ctx.backups.tick();
+  if (!READ_ONLY && retentionKeys() !== backupRetention) ctx.backups.tick(); // v náhledu se zálohy nemažou
   // Zapnuté první stažení: hned si zapamatovat, co teď chybí (to se Updaterru netýká)
   if (!READ_ONLY && [store.settings.firstGrab, store.settings.firstGrabMovies, store.settings.firstGrabSeries].join() !== firstGrabWas) {
     if (store.settings.firstGrab) ctx.firstGrab.poke(0); else ctx.firstGrab.poll().catch(() => {});
@@ -368,7 +378,7 @@ route('POST', '/api/items/:key/altaudio', async (req, { params }) => {
   const st = store.settings;
   if (enabled) {
     if (!st.mergeEnabled) throw new Error(I18N.t('server.err.altNeedsMerge'));
-    if (!ctx.qbit.enabled) throw new Error(I18N.t('err.mergeNeedsQbit'));
+    if (!anyClient(ctx)) throw new Error(I18N.t('err.mergeNeedsClient'));
     if (!stagingFor(st, it.app)) throw new Error(I18N.t('err.noStagingDir'));
     if (it.missing || it.current?.truncated || !L.audioVerified(it.current) || !(it.current.langs || []).includes(code)) {
       throw new Error(I18N.t('server.err.altNotInFile', { lang: L.label(code) }));
@@ -514,7 +524,7 @@ route('POST', '/api/proposals/:id/reject', async (req, { params }) => {
   }
   p.updatedAt = new Date().toISOString();
   store.save();
-  return p;
+  return { ...p, candidates: (p.candidates || []).map(publicCand) };
 });
 
 // Nevhodný donor (sloučení s ním neprošlo) zase povolit
@@ -693,6 +703,9 @@ const server = http.createServer((req, res) => {
 
 // --- Start ------------------------------------------------------------------------
 
+// Nejvýš týden: nad 24,8 dne by časovač Node přetekl a knihovna by se načítala bez přestávky
+const librarySyncMs = () => Math.min(10080, Math.max(5, store.settings.librarySyncMin)) * 60e3;
+
 async function main() {
   if (!ctx.radarr.enabled && !ctx.sonarr.enabled) {
     console.error(I18N.t('server.noArr'));
@@ -721,7 +734,18 @@ async function main() {
       store.log('error', I18N.t('server.qbitUnavailable', { error: e.message }));
     }
   } else {
-    store.log('info', I18N.t('server.qbitNotSet'));
+    store.log('info', I18N.t(ctx.nzbget.enabled ? 'server.qbitNotSetUsenet' : 'server.qbitNotSet'));
+  }
+  // The webhook address is not behind the password: without a token anyone who reaches the port can start searches
+  if (env.AUTH_PASSWORD && !env.WEBHOOK_TOKEN) store.log('warn', I18N.t('server.webhookOpen'));
+  if (ctx.nzbget.enabled) {
+    try {
+      ctx.versions.nzbget = await connectWithWait(() => ctx.nzbget.version(), { deadline, onWait: waiting('NZBGet') });
+      store.log('info', I18N.t('server.nzbgetConnected', { version: ctx.versions.nzbget }));
+      if (await ctx.nzbget.historyOff()) store.log('warn', I18N.t('nzbget.historyOff'));
+    } catch (e) {
+      store.log('error', I18N.t('server.nzbgetUnavailable', { error: e.message }));
+    }
   }
   // Nová verze: krátce po startu a pak každou hodinu (na GitHub jde dotaz nejvýš jednou za 12 h)
   const updatesTick = () => ctx.updates.tick().catch((e) => store.log('warn', e.message));
@@ -729,7 +753,7 @@ async function main() {
   setInterval(updatesTick, 3600e3).unref();
   if (READ_ONLY) {
     await syncLibrary(ctx);
-    setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), Math.max(5, store.settings.librarySyncMin) * 60e3);
+    setInterval(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)), librarySyncMs());
     return;
   }
   if (store.settings.useGpu && speech.available()) checkGpu(I18N.t('server.reason.start')).catch((e) => store.log('warn', I18N.t('server.gpuCheckFailed', { error: e.message })));
@@ -737,7 +761,7 @@ async function main() {
   await syncLibrary(ctx);
   // setTimeout místo setInterval: změna intervalu v Nastavení platí hned od dalšího kola
   const librarySync = () => setTimeout(() => syncLibrary(ctx).catch((e) => store.log('error', e.message)).finally(librarySync),
-    Math.max(5, store.settings.librarySyncMin) * 60e3);
+    librarySyncMs());
   librarySync();
   setInterval(() => ctx.searcher.tick().catch((e) => store.log('error', e.message)), 5_000);
   setInterval(() => ctx.downloads.tick().catch((e) => store.log('error', e.message)), 60_000);
@@ -750,6 +774,7 @@ async function main() {
   setInterval(backupsTick, 10 * 60e3);
   setInterval(() => ctx.stallGuard.tick().catch((e) => store.log('error', I18N.t('server.stallError', { error: e.message }))), 60_000);
   setInterval(() => ctx.seeding.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 5 * 60e3);
+  setInterval(() => ctx.usenet.tick().catch((e) => store.log('error', I18N.t('server.nzbgetError', { error: e.message }))), 5 * 60e3);
   setInterval(() => ctx.torrentCleanup.tick().catch((e) => store.log('error', I18N.t('server.cleanupError', { error: e.message }))), 2 * 60e3);
   // První stažení nově přidaných: co nově chybí, každou minutu (webhook přidání to urychlí)
   const firstGrabError = (e) => store.log('error', I18N.t('server.firstGrabError', { error: e.message }));

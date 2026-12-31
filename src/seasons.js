@@ -74,13 +74,6 @@ function seasonSegments(title) {
   }).filter((x) => x.seasons.length);
 }
 
-// Co release pokrývá: { seasons, segments }. Bez zmínky o sérii vrací prázdné pole.
-function seasonCoverage(title) {
-  const seasons = parseSeasons(title);
-  const segments = seasons.length > 1 ? seasonSegments(title) : [];
-  return { seasons, segments: segments.length > 1 ? segments : [] };
-}
-
 // [1,2,3] → "01.–03."   [1,3] → "01., 03."   (anglicky "1–3", "1, 3")
 function formatSeasons(list) {
   const s = [...list].sort((a, b) => a - b);
@@ -90,4 +83,4 @@ function formatSeasons(list) {
   return contiguous ? `${pad(s[0])}–${pad(s[s.length - 1])}` : s.map(pad).join(', ');
 }
 
-module.exports = { parseSeasons, seasonSegments, seasonCoverage, formatSeasons };
+module.exports = { parseSeasons, seasonSegments, formatSeasons };

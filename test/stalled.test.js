@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 require('../src/i18n').setLocale('cs'); // testy ověřují české texty
-const { plan, TAG } = require('../src/stalled');
+const { plan, TAG, StallGuard } = require('../src/stalled');
 
 const S = { enabled: true, stallMin: 30, retryMin: 120 };
 const MIN = 60e3;
@@ -89,4 +89,27 @@ test('když spuštění v qBittorrentu selže a torrent pořád stojí, zkusí s
   assert.strictEqual(plan([s], recs, o, 92 * 60e3).start.length, 1);
   assert.strictEqual(plan([s], recs, o, 100 * 60e3).start.length, 0, 'ne hned znovu');
   assert.strictEqual(plan([s], recs, o, 153 * 60e3).start.length, 1, 'po retryMin od pokusu znovu');
+});
+
+test('donory sady epizod patří mezi stahování Updaterru – každý díl má vlastní torrent', () => {
+  const ctx = {
+    qbit: {},
+    downloads: { active: () => [{ downloadId: 'AA' }], partsOf: (d) => [d] },
+    merger: { active: () => [{ hash: 'BB' }, { parts: [{ hash: 'CC' }, { hash: null }, { hash: 'DD' }] }] },
+  };
+  assert.deepStrictEqual([...new StallGuard(ctx).ownHashes()].sort(), ['aa', 'bb', 'cc', 'dd']);
+});
+
+test('torrent, který po našem spuštění běžel a pak ho zastavil uživatel, se znovu nespouští', () => {
+  const recs = {};
+  const o = { enabled: true, stallMin: 30, retryMin: 60 };
+  const t = { hash: 'h', name: 'x', state: 'stalledDL', tags: TAG, progress: 0 };
+  plan([t], recs, o, 0);
+  plan([t], recs, o, 31 * 60e3);                               // zastavili jsme ho
+  plan([{ ...t, state: 'stoppedDL' }], recs, o, 92 * 60e3);    // a po retryMin znovu spustili
+  plan([t], recs, o, 93 * 60e3);                               // běží (bez spojení)
+  const p = plan([{ ...t, state: 'stoppedDL' }], recs, o, 300 * 60e3); // teď ho zastavil uživatel
+  assert.strictEqual(p.start.length, 0);
+  assert.strictEqual(p.untag.length, 1);
+  assert.deepStrictEqual(recs, {});
 });
