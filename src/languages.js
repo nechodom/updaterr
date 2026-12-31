@@ -7,6 +7,7 @@
 //   tokens  – slova v názvech releasů (malými písmeny). Schválně bez dvoupísmenných kódů, které jsou běžná
 //             slova v názvech filmů ("It", "De", "No"…), a bez trojpísmenných, které jsou anglická slova (cat, ice…).
 //   dub/sub – slova, která za/před jazykem znamenají dabing / titulky ("dabing", "napisy", "felirat"…)
+//   groups  – release groups of this language: their DUAL / MULTI means this language plus the original
 //   label   – zkratka pro UI, výchozí je kód velkými písmeny (u češtiny zažité "CZ")
 //   indexers – části názvů místních trackerů, ze kterých je release "MULTI" nejspíš i v tomhle jazyce
 //   confusable – jazyky, které si Whisper s tímhle plete (pak platí značka stopy)
@@ -42,7 +43,9 @@ const LANGUAGES = [
   { code: 'mk', name: 'Macedonian', codes: ['mac', 'mkd'], tokens: ['mkd', 'macedonian'] },
   { code: 'sq', name: 'Albanian', codes: ['alb', 'sqi'], tokens: ['albanian'] },
   { code: 'el', name: 'Greek', codes: ['gre', 'ell'], tokens: ['gre', 'ell', 'greek'] },
-  { code: 'tr', name: 'Turkish', codes: ['tur'], tokens: ['tur', 'turkish', 'turkce', 'türkçe'], dub: ['dublaj'], sub: ['altyazi', 'altyazı'] },
+  { code: 'tr', name: 'Turkish', codes: ['tur'], tokens: ['tr', 'tur', 'turkish', 'turkce', 'türkçe', 'türkce', 'turkçe'],
+    dub: ['dublaj', 'dublajli', 'dublajlı'], sub: ['altyazi', 'altyazı', 'altyazili', 'altyazılı'],
+    groups: ['turg', 'tsrg', 'turkseed', 'tork', 'hdt', 'hdturk'] },
   { code: 'sv', name: 'Swedish', codes: ['swe'], tokens: ['swe', 'swedish', 'svenska'] },
   { code: 'no', name: 'Norwegian', codes: ['nor', 'nob', 'nno'], tokens: ['norwegian', 'norsk'] },
   { code: 'da', name: 'Danish', codes: ['dan'], tokens: ['danish', 'dansk'] },
