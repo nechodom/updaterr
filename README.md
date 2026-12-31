@@ -105,14 +105,14 @@ are kept. Updaterr shows in its header when a newer version is out, with the lis
 
 | File | What |
 | --- | --- |
-| `.env` | Everything specific to your server: port and bind address, Radarr/Sonarr URLs and API keys, media paths, qBittorrent, notifications, password. Template: [`.env.example`](.env.example). |
+| `.env` | Everything specific to your server: port and bind address, Radarr/Sonarr URLs and API keys, media paths, qBittorrent, NZBGet, notifications, password. Template: [`.env.example`](.env.example). |
 | `docker-compose.yaml` | Generic service definition with no addresses or paths hardcoded. |
 | `docker-compose.override.yaml` | Your server-specific additions (the Docker network of your *arr stack, Radarr/Sonarr `config.xml` mounts). Compose loads it automatically and git ignores it. Template: [`docker-compose.override.example.yaml`](docker-compose.override.example.yaml). |
 | `docker-compose.gpu.yaml` | Optional GPU (Vulkan) for speech recognition. |
 | `docker-compose.preview.yaml` | Read-only preview on another port (see below). |
 | UI → **Settings** | Everything else: languages, intervals, limits, seeders, merging, automation. Stored in `data/state.json`. |
 
-**Paths:** mount the media library under the **same path** Radarr, Sonarr and qBittorrent use
+**Paths:** mount the media library under the **same path** Radarr, Sonarr, qBittorrent and NZBGet use
 (`MEDIA_HOST_DIR` on the host → `MEDIA_DIR` in the container). Keep `STAGING_DIR` (donor downloads and backups)
 inside it, so backups are hardlinks on the same disk. If movies and series live on different filesystems, set
 `STAGING_DIR_RADARR` and `STAGING_DIR_SONARR` as well: each app then uses its own staging folder on its library's disk,
@@ -205,6 +205,7 @@ next to replacing the whole file. The video and the other tracks stay from your 
 1. It downloads the "donor" release **directly into qBittorrent** (category `updaterr`, outside Radarr), and only
    the needed video from the torrent (for series, only the missing episodes). The video is downloaded
    **sequentially**. When no full-season donor exists for a series, a set of per-episode torrents is used.
+   Usenet releases are donors too when NZBGet is set up (see below).
 2. It checks the **real audio tracks** (ffprobe) to confirm the donor really has the language.
 3. It checks the frame rate and duration. A donor that runs at a **different speed** (PAL 25 fps vs 23.976, or a
    gradual drift like 24 vs 23.976) is **retimed** to your file's tempo with the voice pitch restored, instead of
@@ -223,7 +224,31 @@ next to replacing the whole file. The video and the other tracks stay from your 
   offered instead, only after approval.
 - The added track is named e.g. "German (By: Updaterr)" (`mergeCredit`, can be turned off).
 
-Requires `QBIT_URL` + `QBIT_PASSWORD` and `STAGING_DIR` (or `STAGING_DIR_RADARR` / `STAGING_DIR_SONARR`).
+Requires `STAGING_DIR` (or `STAGING_DIR_RADARR` / `STAGING_DIR_SONARR`) and at least one download client:
+qBittorrent (`QBIT_URL` + `QBIT_PASSWORD`) for torrents, NZBGet (`NZBGET_URL` + `NZBGET_PASSWORD`) for Usenet.
+</details>
+
+<details>
+<summary><b>Audio from Usenet releases (NZBGet)</b></summary>
+
+Set `NZBGET_URL`, `NZBGET_PASSWORD` and, when it isn't `nzbget`, `NZBGET_USERNAME` (`ControlUsername` and
+`ControlPassword` in NZBGet). Usenet releases are then offered as audio donors next to torrents, for movies, season
+packs and sets of single episodes. One set can use both. Without `NZBGET_URL` nothing changes, and without
+qBittorrent only Usenet donors are offered.
+
+- **Path:** NZBGet decides where the files go. Updaterr must see NZBGet's `DestDir` under the **same path**, and needs
+  permission to delete there (the same user or group). If the finished folder can't be read, the job fails with its path in
+  the message and the download stays in NZBGet.
+- **Choosing:** Usenet releases have no seeders, so the seeder limits don't apply. A Usenet donor ranks like a torrent
+  with about 64 seeders; between equals the smaller one wins. The age is shown instead of seeders.
+- **Download:** the `.nzb` goes to NZBGet's category `updaterr` (setting `nzbgetCategory`), never through
+  Radarr/Sonarr. It is used only after NZBGet has repaired and unpacked it. A failed repair, missing articles, a password
+  or no progress for `stallHours` mark the donor as unsuitable and the next one is tried. A full disk or an unreachable
+  NZBGet doesn't.
+- **Clean-up:** after the merge, a failure or a cancel, Updaterr removes the download from NZBGet and deletes its folder.
+  Every download has a unique tag in its name; a folder without that tag is never deleted. If a script moves the files
+  elsewhere, they stay there and the log says where. *Finished torrents → Never* and `mergeDeleteDonor` off keep Usenet
+  donors too; *After seeding* makes no difference for them.
 </details>
 
 <details>
