@@ -85,7 +85,7 @@ test('Nastavení: každé nastavení je ve webu právě jednou a má svou skupin
   const groups = [...ui.matchAll(/\['(\w+)', t\('settings\.group\.\w+'\)\]/g)].map((m) => m[1]);
   assert.deepStrictEqual(groups, ['look', 'dl', 'files', 'sys']);
   const secs = [...ui.matchAll(/\{ id: '(\w+)', grp: '(\w+)'/g)];
-  assert.strictEqual(secs.length, 13);
+  assert.strictEqual(secs.length, 14);
   for (const [, id, grp] of secs) assert.ok(groups.includes(grp), `${id} má neznámou skupinu ${grp}`);
   // Jedna sekce na obrazovku: bez hledání je vidět jen vybraná
   assert.match(app, /sec\.hidden = q \? !secHit : sec\.dataset\.sec !== S\.setSec/);

@@ -1545,6 +1545,7 @@ const SETTINGS_UI = [
         { k: 'backupDeleteVerified', label: t('settings.field.backupDeleteVerified.label'), help: t('settings.field.backupDeleteVerified.help') },
       ] },
     ] },
+  { id: 'about', grp: 'sys', icon: 'info', title: t('settings.about.title'), lead: t('settings.about.lead'), meta: () => S.ov?.version || '' },
 ];
 const SET_FIELDS = SETTINGS_UI.flatMap((s) => [...(s.master ? [{ ...s.master, sec: s.id }] : []), ...(s.groups || []).flatMap((g) => g.fields.map((f) => ({ ...f, sec: s.id })))]);
 const SET_NEEDS = {
@@ -1677,6 +1678,24 @@ function gpuConnRow(g) {
   return connRow(lc.ok ? 'ok' : 'err', 'zap', name, lc.ok ? t('conn.gpu.ok', { device: esc(lc.device) }) : `${esc(bad?.label || t('common.errorWord'))}: ${esc(bad?.detail || '')}`, 'gpu vulkan');
 }
 
+// Informace: verze a odkazy na projekt. Nic se tu nenastavuje, proto řádky bez polí.
+const REPO_URL = 'https://github.com/nechodom/updaterr';
+function aboutSection() {
+  const row = (key, ctl, vars) => {
+    const label = t(`settings.about.${key}.label`, vars);
+    const help = t(`settings.about.${key}.help`);
+    return `<div class="field" data-search="${esc(fold(`${label} ${help} ${t('settings.about.title')} github`))}"><div class="f-text"><span class="f-label">${esc(label)}</span><small>${esc(help)}</small></div><div class="f-ctl">${ctl}<span class="f-reset-space"></span></div></div>`;
+  };
+  const link = (path, text) => `<a class="btn sm" href="${REPO_URL}${path}" target="_blank" rel="noopener noreferrer"><span>${text}</span>${icon('external')}</a>`;
+  return `<div class="set-group">
+    ${row('version', `<button type="button" class="btn sm" data-act="whatsnew">${icon('sparkles')}<span>${t('updates.title')}</span></button>`, { version: S.ov?.version || '' })}
+    ${row('repo', link('', 'GitHub'))}
+    ${row('docs', link(`/blob/main/README${I18N.locale === 'cs' ? '.cs' : ''}.md`, 'README'))}
+    ${row('issues', link('/issues', 'Issues'))}
+    ${row('releases', link('/releases', 'Releases'))}
+  </div>`;
+}
+
 function connSection() {
   const ov = S.ov || {};
   const v = ov.versions || {};
@@ -1706,7 +1725,7 @@ function connSection() {
 
 function setSection(s) {
   const st = S.settings.settings;
-  const body = s.id === 'conn' ? connSection() : `
+  const body = s.id === 'conn' ? connSection() : s.id === 'about' ? aboutSection() : `
     ${s.master && s.master.k in st ? `<div class="set-group">${setRow(s.master, s.title, true)}</div>` : ''}
     ${s.groups.map((g) => {
       const fields = g.fields.filter((f) => keysOf(f).every((k) => k in st));
