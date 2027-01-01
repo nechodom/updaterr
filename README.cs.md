@@ -89,11 +89,16 @@ seriálů je stáhne sám. Příklady níže jsou s češtinou, platí pro jaký
 ```bash
 git clone https://github.com/nechodom/updaterr.git && cd updaterr
 cp .env.example .env              # doplň adresy, API klíče a cesty
+mkdir -p data                     # nastavení a stav; složku založ sám, ať do ní kontejner smí zapisovat
 docker compose up -d --build
 ```
 
 Otevři `http://<server>:5290` (port `UPDATERR_PORT`) a v **Nastavení → Jazyky** vyber jazyk dabingu (nebo ho nastav
 v `.env`: `PRIMARY_LANGUAGE=cs`, `SECOND_LANGUAGE=en`). Dokud není vybraný, knihovna se neprochází.
+
+Kontejner běží pod uživatelem `1000:1000` (`PUID` / `PGID` v `.env`) a do `data/` musí smět zapisovat. Bez `mkdir`
+založí složku Docker pod rootem a nic se neuloží; Updaterr to pak napíše do zvonku a do logu.
+Než ho necháš běžet, přečti si [Zabezpečení](#zabezpečení): ve výchozím stavu není žádné heslo.
 
 **Aktualizace:** `git pull && docker compose up -d --build` ve stejné složce. Nastavení a data jsou v `data/`
 a zůstanou. Že vyšla novější verze, ukáže Updaterr v záhlaví i se seznamem změn.
@@ -120,7 +125,8 @@ a `STAGING_DIR` slouží jen jako záloha.
 Druhá instance vedle běžící, třeba na vyzkoušení nové verze nad skutečnou knihovnou:
 
 ```bash
-mkdir -p data-preview && cp data/state.json data-preview/     # volitelně: začít z kopie dat
+mkdir -p data-preview                                         # vlastní složka dat náhledu
+cp data/state.json data-preview/                              # volitelně: začít z kopie dat
 docker compose -p updaterr-preview -f docker-compose.preview.yaml up -d --build
 # → http://<server>:5291  (PREVIEW_PORT)
 docker compose -p updaterr-preview -f docker-compose.preview.yaml down
@@ -137,6 +143,24 @@ Node.js 22+, žádné npm závislosti. Pro slučování, kontrolu synchronizace 
 ```bash
 RADARR_URL=http://localhost:7878 RADARR_API_KEY=… PRIMARY_LANGUAGE=cs PORT=5290 npm start
 ```
+
+## Zabezpečení
+
+Updaterr spouští stahování, nahrazuje soubory v knihovně a maže zálohy. Ve výchozím stavu to samé může každý, kdo se
+dostane na jeho port.
+
+- **Nastav `AUTH_PASSWORD`** v `.env` (jméno je libovolné). Heslo pak chce každá stránka i každé volání API. Deset
+  špatných hesel za minutu z jedné adresy tu adresu na minutu zablokuje a pokus se zapíše do logu.
+- **Heslo chrání i před webovými stránkami.** Bez něj se stránka otevřená v prohlížeči ve tvé síti dostane
+  k Updaterru trikem s DNS („DNS rebinding“), i když port na internetu není. S heslem taková stránka dostane jen
+  výzvu k přihlášení.
+- **Nastav i `WEBHOOK_TOKEN`.** Adresa webhooku funguje bez hesla (volá ji Radarr a Sonarr), takže bez tokenu může
+  každý, kdo se dostane na port, spustit načtení knihovny a hledání. Adresa je pak `…/api/webhook/radarr?token=…`.
+- **Port nepouštěj na internet.** Nepřesměrovávej ho na routeru. Heslo jde po obyčejném HTTP nešifrovaně, takže
+  zvenku jedině přes VPN nebo reverzní proxy s HTTPS. `UPDATERR_BIND=127.0.0.1` zpřístupní port jen serveru samotnému.
+  Za reverzní proxy přicházejí všichni z jedné adresy, a limit špatných hesel tak mají společný.
+
+`/api/health` (kontrola zdraví kontejneru) odpovídá bez hesla a říká jen `{"ok":true}`.
 
 ## Jak to funguje
 
@@ -206,7 +230,7 @@ Když máš třeba film jen s EN a existuje CZ release, Updaterr nabídne kromě
 **„Přidat CZ zvuk“** – obraz a ostatní stopy zůstanou ze stávajícího souboru. Nabízí se jen tehdy, když je
 jazyk stávajícího souboru ověřený – ze značek stop (MediaInfo), nebo poslechem:
 
-1. Stáhne „donor“ release **přímo do qBittorrentu** (kategorie `updaterr`, mimo Radarr), a z torrentu jen
+1. Stáhne „donor“ release **přímo do qBittorrentu** (kategorie `updaterr` nebo `QBIT_CATEGORY`, mimo Radarr), a z torrentu jen
    potřebné video (u seriálu jen chybějící epizody). Video se stahuje **od začátku** (sekvenčně). Když pro seriál
    není donor s celou sérií, použije sadu torrentů po jednotlivých epizodách. S nastaveným NZBGetem můžou být
    donorem i releasy z Usenetu (viz níže).
@@ -256,7 +280,7 @@ jen donory z Usenetu.
   soubory v NZBGetu zůstanou.
 - **Výběr:** releasy na Usenetu nemají seedy, takže pro ně limity seedů neplatí. Donor z Usenetu se řadí jako torrent
   s asi 64 seedy, mezi rovnocennými vyhrává menší. Místo seedů se ukazuje stáří.
-- **Stahování:** `.nzb` jde do kategorie `updaterr` v NZBGetu (nastavení `nzbgetCategory`), nikdy přes Radarr/Sonarr.
+- **Stahování:** `.nzb` jde do kategorie `updaterr` v NZBGetu (jinou určí `NZBGET_CATEGORY` v `.env`), nikdy přes Radarr/Sonarr.
   Použije se, až ho NZBGet opraví a rozbalí. Nepovedená oprava, chybějící články, heslo nebo žádný pokrok po dobu
   `stallHours` znamenají nevhodný donor a zkusí se další. Plný disk nebo nedostupný NZBGet ne.
 - **Úklid:** po sloučení, chybě nebo zrušení Updaterr stažení z NZBGetu odebere a smaže jeho složku. Každé stažení má
@@ -489,7 +513,8 @@ se otevře **Co je nového**: poznámky k nové verzi, k té, která běží, i 
 aktualizaci zvonek jednou řekne, co se změnilo.
 
 Dotaz neobsahuje nic o knihovně ani nastavení. Vypíná se v Nastavení → Notifikace → *Kontrolovat nové verze* nebo
-pomocí `UPDATE_CHECK=false`; Updaterr se pak GitHubu neptá vůbec. Samotná aktualizace je vždy na tobě:
+pomocí `UPDATE_CHECK=false` (proměnná ji drží vypnutou, ať je v nastavení cokoli); Updaterr se pak GitHubu neptá
+vůbec. Samotná aktualizace je vždy na tobě:
 `git pull && docker compose up -d --build`.
 </details>
 

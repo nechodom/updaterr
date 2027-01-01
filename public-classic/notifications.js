@@ -137,6 +137,7 @@
         S.act.q = '';
         if ($('#act-q')) $('#act-q').value = ''; // pole se při překreslení seznamu nepřepisuje
         S.act.f = 'all';
+        S.act.limit = Math.max(S.act.limit, 200); // starší úloha by za prvními 60 řádky historie nebyla vykreslená (server jich posílá nejvýš 200)
         showTab('activity');
         for (let i = 0; i < 20; i++) {
           const el = $(`#view-activity .j-btn[data-id="${CSS.escape(root.id)}"]`);
@@ -146,10 +147,7 @@
         return undefined;
       }
     }
-    if (l.item) {
-      if (!S.items.some((i) => i.key === l.item)) S.items = await api('GET', 'items').catch(() => S.items);
-      if (S.items.some((i) => i.key === l.item)) return openDrawer(l.item);
-    }
+    if (l.item && await openDrawer(l.item)) return undefined; // položku si openDrawer případně načte sám
     if (l.tab) return showTab(l.tab);
     return undefined;
   }

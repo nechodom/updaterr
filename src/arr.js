@@ -61,8 +61,14 @@ class ArrClient {
 
   async queue() {
     const extra = this.kind === 'radarr' ? { includeMovie: false } : { includeSeries: false, includeEpisode: true };
-    const d = await this.get('/queue', { page: 1, pageSize: 1000, includeUnknownMovieItems: false, ...extra });
-    return d?.records || [];
+    const records = [];
+    // Sonarr má záznam na každou epizodu – pár desítek balíků se na jednu stránku nevejde. Nejvýš 20 stránek, ať chybná odpověď nezacyklí.
+    for (let page = 1; page <= 20; page++) {
+      const d = await this.get('/queue', { page, pageSize: 1000, includeUnknownMovieItems: false, ...extra });
+      records.push(...(d?.records || []));
+      if (!d?.records?.length || !(records.length < d.totalRecords)) break;
+    }
+    return records;
   }
 
   // removeFromClient=false: jen přestat sledovat ve frontě (torrent dál seeduje)

@@ -334,10 +334,16 @@ test('not the donor\'s fault: full disk, deleted by hand, NZBGet down', async ()
     w.fake.failHttp = 0;
     await w.ctx.merger.tick();
     assert.match(j.message, /queue/);
-    // down for good → the job ends, the download is deleted once NZBGet is back
+    // down for long → the job waits and says so (giving up could not delete the download anyway); it can be
+    // cancelled, and the download is deleted once NZBGet is back
     w.fake.failHttp = 503;
-    for (let i = 0; i < 20; i++) await w.ctx.merger.tick();
-    clean(j, /503/);
+    for (let i = 0; i < 25; i++) await w.ctx.merger.tick();
+    assert.strictEqual(j.state, 'downloading');
+    assert.match(j.message, /503/);
+    await w.ctx.merger.cancel(j.id);
+    assert.strictEqual(j.state, 'cancelled');
+    assert.deepStrictEqual([w.store.s.badDonors, w.store.s.ignoredGuids], [{}, {}]);
+    assert.strictEqual(w.store.s.proposals[j.proposalId].status, 'pending', 'can be approved again');
     w.fake.failHttp = 0;
     await w.ctx.usenet.tick();
     assert.strictEqual(w.fake.queue.length, 0);
@@ -356,6 +362,9 @@ test('stalled: no progress for stallHours, but not while queued or unpacking', a
     assert.strictEqual(await later(), 'downloading', 'in the queue');
     w.fake.progress(x, 5 * GB);
     assert.strictEqual(await later(), 'downloading', 'less is left');
+    w.fake.progress(x, 5 * GB, 'PAUSED');
+    assert.strictEqual(await later(), 'downloading', 'paused by hand in NZBGet');
+    assert.match(j.message, /paused in NZBGet/);
     w.fake.progress(x, 0, 'REPAIRING', { PostStageProgress: 100 });
     await w.ctx.merger.tick();
     w.fake.progress(x, 0, 'REPAIRING', { PostStageProgress: 200 });

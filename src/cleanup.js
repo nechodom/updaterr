@@ -49,7 +49,8 @@ class TorrentCleanup {
       ...merger.active().flatMap((j) => (j.parts || [j]).map((x) => hashOf(x.hash))),
     ].filter(Boolean));
     const torrents = (await qbit.req('torrents/info')) || [];
-    // Požadavky indexerů na seedování (seedRespectIndexer): u seriálu se bere delší z dob (epizoda × balík sezóny)
+    // Požadavky indexerů na seedování (seedRespectIndexer): u seriálu se bere delší z dob (epizoda × balík sezóny).
+    // Neznámé požadavky (Radarr/Sonarr neodpovídá) nejsou splněné nikdy → torrent se nechá na příště.
     const crit = new Map();
     if (store.settings.seedRespectIndexer && this.ctx.seeding) {
       for (const d of all) {

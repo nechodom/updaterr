@@ -26,7 +26,8 @@ async function copyText(text, { nav = globalThis.navigator, doc = globalThis.doc
   ta.style.position = 'fixed';
   ta.style.top = '-1000px';
   ta.style.opacity = '0';
-  doc.body.appendChild(ta);
+  // Otevřený modální dialog dělá zbytek stránky netečným (nejde tam označit text) – textarea patří do něj
+  (doc.querySelector?.('dialog[open]') || doc.body).appendChild(ta);
   try {
     ta.select();
     return Boolean(doc.execCommand?.('copy'));
@@ -35,6 +36,20 @@ async function copyText(text, { nav = globalThis.navigator, doc = globalThis.doc
   } finally {
     ta.remove();
   }
+}
+
+// Kolik kalendářních dní zbývá do `tm` (0 = dnes, 1 = zítra, záporné = minulost) – podle místní půlnoci,
+// ne po 24 hodinách: co vyprší dnes večer, není „zítra“
+function calendarDays(tm, now = Date.now()) {
+  const day = (x) => { const d = new Date(x); d.setHours(0, 0, 0, 0); return d; };
+  return Math.round((day(tm) - day(now)) / 86400e3);
+}
+
+// „Název položky: zpráva“ v logu – kde název končí. Názvy samy dvojtečku mívají („Avatar: The Way of Water
+// (2022): …“), proto se zkouší každé „: “ zleva, dokud úvod není známý název. -1 = žádný známý název.
+function labelCut(msg, known) {
+  for (let cut = msg.indexOf(': '); cut > 0; cut = msg.indexOf(': ', cut + 1)) if (known(msg.slice(0, cut))) return cut;
+  return -1;
 }
 
 // Poznámky k vydání (Markdown z GitHubu) → bezpečné HTML. Umí jen to, co poznámky používají: nadpisy,
@@ -74,4 +89,4 @@ function mdLite(src) {
   return out.join('');
 }
 
-if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText, mdLite };
+if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText, calendarDays, labelCut, mdLite };

@@ -26,7 +26,8 @@ async function copyText(text, { nav = globalThis.navigator, doc = globalThis.doc
   ta.style.position = 'fixed';
   ta.style.top = '-1000px';
   ta.style.opacity = '0';
-  doc.body.appendChild(ta);
+  // Otevřený modální dialog dělá zbytek stránky netečným (nejde tam označit text) – textarea patří do něj
+  (doc.querySelector?.('dialog[open]') || doc.body).appendChild(ta);
   try {
     ta.select();
     return Boolean(doc.execCommand?.('copy'));
@@ -37,4 +38,11 @@ async function copyText(text, { nav = globalThis.navigator, doc = globalThis.doc
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText };
+// Kolik kalendářních dní zbývá do `tm` (0 = dnes, 1 = zítra, záporné = minulost) – podle místní půlnoci,
+// ne po 24 hodinách: co vyprší dnes večer, není „zítra“
+function calendarDays(tm, now = Date.now()) {
+  const day = (x) => { const d = new Date(x); d.setHours(0, 0, 0, 0); return d; };
+  return Math.round((day(tm) - day(now)) / 86400e3);
+}
+
+if (typeof module !== 'undefined') module.exports = { fold, textCompare, compareValues, copyText, calendarDays };

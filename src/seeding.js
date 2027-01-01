@@ -40,26 +40,30 @@ class Seeding {
 
   get holds() { return (this.ctx.store.s.seedHolds ||= {}); }
 
-  // Indexery aplikace (10 min v paměti). Když se nedají načíst, požadavky nejsou známé → null.
+  // Indexery aplikace (10 min v paměti). Když se nedají načíst, platí naposledy načtené; bez nich požadavky
+  // nejsou známé → null. Nenastavená aplikace žádné indexery nemá.
   async indexers(app) {
     const c = this.cache[app];
     if (c && Date.now() - c.at < 10 * 60e3) return c.list;
     const client = this.ctx[app];
-    if (!client?.enabled) return null;
+    if (!client?.enabled) return [];
     try {
       const list = (await client.get('/indexer')) || [];
       this.cache[app] = { at: Date.now(), list };
       return list;
     } catch (e) {
-      this.ctx.store.log('warn', tr('seeding.indexersFailed', { app: app === 'radarr' ? 'Radarr' : 'Sonarr', error: e.message }));
-      return null;
+      if (!c?.failed) this.ctx.store.log('warn', tr('seeding.indexersFailed', { app: app === 'radarr' ? 'Radarr' : 'Sonarr', error: e.message }));
+      // znovu se zeptat až za minutu, ne u každého torrentu zvlášť
+      this.cache[app] = { at: Date.now() - 9 * 60e3, list: c?.list ?? null, failed: true };
+      return this.cache[app].list;
     }
   }
 
+  // { ratio, minutes } | null (indexer nic nevyžaduje) | { unknown: true } (Radarr/Sonarr neodpověděl – nemazat, satisfied() nikdy nesplní)
   async criteria(app, indexerId, opts) {
     if (!this.ctx.store.settings.seedRespectIndexer || indexerId == null) return null;
     const list = await this.indexers(app);
-    return criteriaOf(list?.find((i) => i.id === indexerId), opts);
+    return list ? criteriaOf(list.find((i) => i.id === indexerId), opts) : { unknown: true };
   }
 
   /**
@@ -82,16 +86,21 @@ class Seeding {
     const crit = keep || respect ? await this.criteria(app, indexerId, { pack }) : null;
     if (keep) {
       // Zpět limity seedování: podle indexeru, jinak globální nastavení qBittorrentu (-2)
-      await qbit.setShareLimits(hash, crit ? { ratio: crit.ratio ?? -1, minutes: crit.minutes ?? -1, inactive: -1 } : {});
+      await qbit.setShareLimits(hash, crit && !crit.unknown ? { ratio: crit.ratio ?? -1, minutes: crit.minutes ?? -1, inactive: -1 } : {});
       delete this.holds[String(hash).toLowerCase()];
       return 'kept';
     }
     if (crit && Number(t.progress) >= 1 && !satisfied(t, crit)) {
       const key = String(hash).toLowerCase();
       if (!this.holds[key]) {
-        store.log('info', tr('seeding.held', { label, title: title || t.name || hash, need: needLabel(crit) }));
+        store.log('info', crit.unknown
+          ? tr('seeding.heldUnknown', { label, title: title || t.name || hash, app: app === 'radarr' ? 'Radarr' : 'Sonarr' })
+          : tr('seeding.held', { label, title: title || t.name || hash, need: needLabel(crit) }));
       }
-      this.holds[key] = { since: Date.now(), ...this.holds[key], label, title: title || t.name || null, app, indexerId, ...crit, dir: dir || null, root: root || null };
+      // unknown: požadavky se doplní v tick(), až Radarr/Sonarr odpoví (k tomu app, indexerId a pack)
+      const hold = { since: Date.now(), ...this.holds[key], label, title: title || t.name || null, app, indexerId, pack, ...crit, dir: dir || null, root: root || null };
+      if (!crit.unknown) delete hold.unknown;
+      this.holds[key] = hold;
       store.save();
       return 'held';
     }
@@ -114,8 +123,17 @@ class Seeding {
     for (const h of hashes) {
       const hold = this.holds[h];
       const t = byHash.get(h);
+      let need = hold;
+      // Podržený bez známých požadavků (Radarr/Sonarr tehdy neodpověděl): zeptat se znovu
+      if (t && hold.unknown && store.settings.seedRespectIndexer) {
+        need = await this.criteria(hold.app, hold.indexerId, { pack: hold.pack });
+        if (need?.unknown) continue;
+        delete hold.unknown;
+        Object.assign(hold, need);
+        store.save();
+      }
       // Vypnuté „respektovat požadavky“ = smazat hned; torrent, který zmizel, už jen uklidit
-      if (t && store.settings.seedRespectIndexer && !satisfied(t, hold)) continue;
+      if (t && store.settings.seedRespectIndexer && !satisfied(t, need)) continue;
       if (t) {
         await qbit.delete(h, true);
         store.log('info', tr('seeding.released', { label: hold.label, title: hold.title || t.name || h }));

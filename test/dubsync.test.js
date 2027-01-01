@@ -52,6 +52,38 @@ test('canStopEarly – skončí, až když je výsledek jistý', () => {
   assert.strictEqual(A.canStopEarly([anchor(1, 0), anchor(2, 0), anchor(3, 0), anchor(4, 0)], { ...o, minValid: 4 }), false);
 });
 
+test('syncVerdict – two clear points off together are a cut even close by, one alone is not', () => {
+  const five = [anchor(1, 0), anchor(2, 0), anchor(3, 0), anchor(4, 0), anchor(5, 0)];
+  assert.strictEqual(A.syncVerdict([...five, anchor(6, 170, 40), anchor(7, 170, 40), anchor(8, 170, 40)]).ok, false, 'the last third 170 ms off');
+  assert.strictEqual(A.syncVerdict([0, 30, 60, 90, 120, 150, 180, 210].map((ms, i) => anchor(i + 1, ms))).ok, false, 'a steady drift of 210 ms');
+  assert.strictEqual(A.syncVerdict([...five, anchor(6, 0), anchor(7, 0), anchor(8, 170, 40)]).ok, true, 'one point alone');
+  assert.strictEqual(A.syncVerdict([...five, anchor(6, 0), anchor(7, 100, 8), anchor(8, 100, 8)]).ok, true, 'two weak ones close by are noise');
+  assert.strictEqual(A.syncVerdict([...five, anchor(6, 60, 40), anchor(7, 60, 40), anchor(8, 60, 40)]).ok, true, 'within the tolerance');
+});
+
+test('syncVerdict – a step is called another cut, only a steady rise another speed', () => {
+  const reason = (offsets) => A.syncVerdict(offsets.map((ms, i) => anchor(i + 1, ms))).reason;
+  assert.match(reason([0, 0, 0, 0, 0, 5000, 5000, 5000]), /jiný střih/);
+  assert.match(reason([0, 200, 400, 600, 800, 1000, 1200, 1400]), /postupně narůstá/);
+});
+
+test('canStopEarly – a point off may be half of a cut: stopping early gives the verdict of all points', () => {
+  const o = { anchors: 8, minValid: 5, toleranceMs: 60, minZ: 7 };
+  // The last two points are 10 s off with weak peaks; the order of measuring reaches only one of them before five agree
+  const film = [0, 0, 0, 0, 0, 0, 9990, 10000].map((ms, i) => anchor(i, ms, i >= 6 ? 8 : 20));
+  const measured = [];
+  for (const k of A.spreadOrder(8)) {
+    measured.push(film[k]);
+    if (measured.length < 8 && A.canStopEarly(measured, o)) break;
+  }
+  measured.sort((x, y) => x.at - y.at);
+  assert.strictEqual(A.syncVerdict(film, o).ok, false);
+  assert.strictEqual(A.syncVerdict(measured, o).ok, false, 'the second weak point is measured too');
+  const with7 = (p) => [anchor(0, 0), p, anchor(4, 0), anchor(2, 0), anchor(5, 0), anchor(1, 0)];
+  assert.strictEqual(A.canStopEarly(with7(anchor(7, 170, 40)), o), false, 'a clear point a little off can be half of a pair');
+  assert.strictEqual(A.canStopEarly(with7(anchor(7, 100, 8)), o), true, 'a weak point a little off cannot make a cut');
+});
+
 test('pickTracks – EN podle značky, CZ výchozí napřed, bez komentářů', () => {
   const a = (audioIndex, lang, extra = {}) => ({ index: audioIndex + 1, audioIndex, lang, from: 'tag', default: false, title: '', ...extra });
   const t = pickTracks([
@@ -569,7 +601,105 @@ test('checkSync – CZ stopa zpožděná o 250 ms ve stejném souboru (ffmpeg)',
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('streamLang – „SK dabing“ je slovenský, „dabing“ a „Čeština“ český', () => {
+const notFound = () => Object.assign(new Error('radarr GET /movie/45 → HTTP 404: NotFound'), { status: 404 });
+
+test('kontrola na pozadí – položka, kterou Radarr natrvalo odmítl, neblokuje ostatní', async () => {
+  const { dir, ctx, item } = setup();
+  item.addedAt = '2026-02-01T00:00:00Z'; // novější → na řadě první
+  const other = { ...item, key: 'radarr:46', arrId: 46, title: 'Thor', addedAt: '2026-01-01T00:00:00Z', current: { ...item.current, fileIds: [900] } };
+  ctx.store.s.items[other.key] = other;
+  const asked = [];
+  ctx.radarr.get = async (p) => {
+    asked.push(p);
+    if (p === '/movie/45') throw notFound();
+    return { id: 46, movieFile: null };
+  };
+  const sync = new DubSync(ctx);
+  await sync.tick();
+  sync.nextAt = 0;
+  await sync.tick();
+  assert.deepStrictEqual(asked, ['/movie/45', '/movie/46']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('„Změřit znovu“ – požadavek, který Radarr natrvalo odmítl, z fronty zmizí; výpadek ho nechá', async () => {
+  const { dir, ctx, item } = setup();
+  const sync = new DubSync(ctx);
+  ctx.radarr.get = async () => { throw notFound(); };
+  sync.enqueue(item.key);
+  await sync.tick();
+  assert.strictEqual(sync.queued(item.key), false);
+  ctx.radarr.get = async () => { throw new Error('fetch failed'); };
+  sync.enqueue(item.key);
+  await sync.tick();
+  assert.strictEqual(sync.queued(item.key), true);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const mkvStandIn = (mkv = []) => async (cmd, args) => {
+  if (args[0] === '-J') return JSON.stringify({ tracks: [{ id: 0, type: 'video' }, { id: 1, type: 'audio' }, { id: 2, type: 'audio' }] });
+  mkv.push(args);
+  fs.writeFileSync(args[1], 'fixed');
+  return '';
+};
+
+test('oprava – s nižší hranicí upozornění z nastavení se opraví i posun pod 40 ms', async () => {
+  const { dir, file, ctx, item } = setup();
+  ctx.store.settings.syncWarnMs = 20;
+  item.syncCheck = { files: { 899: { at: new Date().toISOString(), ok: true, offsetMs: 30, matched: '5/6' } } };
+  const sync = new DubSync(ctx);
+  const mkv = [];
+  await withAudioMocks({
+    probe: async (f) => probeOf(f),
+    checkSync: async (ref) => (ref.file === file ? { ok: true, offsetMs: 30, matched: '8/8' } : { ok: true, offsetMs: 2, matched: '6/6' }),
+    run: mkvStandIn(mkv),
+  }, async () => {
+    const j = sync.start(item.key);
+    await sync.tick();
+    assert.strictEqual(j.state, 'importing', j.message);
+    assert.deepStrictEqual(mkv[0].slice(3, 5), ['--sync', '1:30'], 'co web hlásí jako posun, to se opraví');
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('oprava série – výstup, který neprošel kontrolou, nezůstane vedle dobrých', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-sync-'));
+  const lib = path.join(dir, 'tv', 'Show', 'Season 1');
+  fs.mkdirSync(lib, { recursive: true });
+  const epFiles = [1, 2].map((n) => ({
+    id: 10 + n, path: path.join(lib, `Show S01E0${n}.mkv`), seasonNumber: 1, size: 8,
+    quality: { quality: { id: 3, name: 'WEBDL-1080p' } }, languages: [{ id: 25, name: 'Czech' }], mediaInfo: { audioLanguages: 'cze/eng' },
+  }));
+  for (const f of epFiles) fs.writeFileSync(f.path, 'original');
+  const { ctx, commands } = mkCtx(dir);
+  ctx.sonarr = {
+    async get(p) { return p === '/episodefile' ? epFiles : epFiles.map((f, i) => ({ id: 100 + i, seasonNumber: 1, episodeFileId: f.id })); },
+    async command(body) { commands.push(body); return { id: 1 }; },
+  };
+  const measured = (name) => ({ at: new Date().toISOString(), ok: true, offsetMs: -300, matched: '5/6', name });
+  const item = {
+    key: 'sonarr:7:1', app: 'sonarr', arrId: 7, season: 1, title: 'Show', origLang: 'en',
+    current: { tier: 3, audio: 'cze/eng', audioSource: 'mediainfo', quality: 'WEBDL-1080p', fileIds: [11, 12], files: 2 },
+    syncCheck: { files: { 11: measured('Show S01E01.mkv'), 12: measured('Show S01E02.mkv') } },
+  };
+  ctx.store.s.items[item.key] = item;
+  const sync = new DubSync(ctx);
+  await withAudioMocks({
+    probe: async (f) => probeOf(f),
+    // Před opravou obě epizody −300 ms; po opravě první sedí, druhá pořád ne
+    checkSync: async (ref) => ({ ok: true, offsetMs: epFiles.some((f) => f.path === ref.file) ? -300 : /E02/.test(ref.file) ? -180 : 0, matched: '6/6' }),
+    run: mkvStandIn(),
+  }, async () => {
+    const j = sync.start(item.key);
+    await sync.tick();
+    assert.strictEqual(j.state, 'importing', j.message);
+    assert.deepStrictEqual(commands[0].files.map((f) => path.basename(f.path)), ['Show S01E01.mkv']);
+    assert.deepStrictEqual(fs.readdirSync(path.join(j.dir, 'out')), ['Show S01E01.mkv'], 'odmítnutý výstup druhé epizody je pryč');
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('streamLang –„SK dabing“ je slovenský, „dabing“ a „Čeština“ český', () => {
   const lang = (title) => A.streamLang({ tags: { title } }).lang;
   assert.strictEqual(lang('SK dabing'), 'sk');
   assert.strictEqual(lang('Slovak dabing DD5.1'), 'sk');

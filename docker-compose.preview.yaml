@@ -2,9 +2,9 @@
 # It reads the library from Radarr/Sonarr but never searches, downloads, imports, deletes or sends notifications
 # (READ_ONLY=true). The media library is mounted read-only.
 #
-#   mkdir -p data-preview && cp data/state.json data-preview/   # optional: start from a copy of your data
+#   mkdir -p data-preview                    # its own data folder; created by you so that the container can write to it
+#   cp data/state.json data-preview/         # optional: start from a copy of your data
 #     (copy while the preview is stopped – on shutdown it saves its own state over the file)
-#                                     (stop the preview first – on shutdown it saves its own state over the copy)
 #   docker compose -p updaterr-preview -f docker-compose.preview.yaml up -d --build
 #   docker compose -p updaterr-preview -f docker-compose.preview.yaml down   # clean up
 services:

@@ -35,6 +35,8 @@ const COMMENTARY = /comment|koment/i;
 
 // Popisek stopy pro UI a log: název ze souboru, jinak jazyk + kodek ("CZ eac3 6 ch")
 const trackLabel = (a) => (a ? a.title || [a.lang && L.label(a.lang), a.codec, a.channels && `${a.channels} ch`].filter(Boolean).join(' ') : '');
+// Název opraveného souboru v out/ (vždy MKV)
+const outName = (t) => t.name.replace(/\.[^.]+$/, '') + '.mkv';
 
 // Stopy k porovnání: originál = druhý jazyk (značka v souboru napřed, pak výchozí), dabing = všechny stopy
 // v primárním jazyce (bez komentářů)
@@ -214,6 +216,8 @@ class DubSync {
         store.log('warn', I18N.t('sync.checkError', { label, error: e.message }));
         // Ruční požadavek, který nejde splnit, by jinak každých 10 s blokoval měření všeho ostatního
         if (this.manual[0]?.key === item.key) this.manual.shift();
+        // Totéž na pozadí: položka je pořád první na řadě, ostatní by se k měření nedostaly
+        this.skip.set(item.key, now + SKIP_MS);
       }
       return;
     }
@@ -419,6 +423,8 @@ class DubSync {
       try {
         results.push({ ok: true, ...(await (tags ? this.tagOne(j, t, item) : this.fixOne(j, t))) });
       } catch (e) {
+        // Výstup, který neprošel kontrolou, nesmí zůstat vedle dobrých (na out/ odkazuje hlášení o nepovedeném importu)
+        fs.rmSync(path.join(j.dir, 'out', outName(t)), { force: true });
         results.push({ ok: false, target: t.name, reason: e.message });
       }
       j.results = results;
@@ -451,7 +457,7 @@ class DubSync {
     j.beside = [];
     for (const r of ok) {
       try {
-        if (backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
+        if (await backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
         j.beside.push(Sidecars.keep(r.path, j.backupDir, r));
       } catch (e) {
         j.backupUntil = Date.now() + 86400e3;
@@ -507,7 +513,7 @@ class DubSync {
     // Nový soubor: všechno beze změny, jen CZ stopy posunuté
     const outDir = path.join(j.dir, 'out');
     fs.mkdirSync(outDir, { recursive: true });
-    const out = path.join(outDir, t.name.replace(/\.[^.]+$/, '') + '.mkv');
+    const out = path.join(outDir, outName(t));
     const info = JSON.parse(await A.run('mkvmerge', ['-J', t.path]));
     const aTracks = (info.tracks || []).filter((x) => x.type === 'audio');
     if (aTracks.length !== p.audio.length) throw new Error(I18N.t('sync.trackCountMismatch'));
@@ -559,7 +565,7 @@ class DubSync {
 
     const outDir = path.join(j.dir, 'out');
     fs.mkdirSync(outDir, { recursive: true });
-    const out = path.join(outDir, t.name.replace(/\.[^.]+$/, '') + '.mkv');
+    const out = path.join(outDir, outName(t));
     const info = JSON.parse(await A.run('mkvmerge', ['-J', t.path]));
     const aTracks = (info.tracks || []).filter((x) => x.type === 'audio');
     if (aTracks.length !== p.audio.length) throw new Error(I18N.t('sync.trackCountMismatch'));
@@ -665,4 +671,4 @@ function langFixable(item) {
     && (lc.files || []).some((f) => (f.tracks || []).some(wrongTag)));
 }
 
-module.exports = { DubSync, langFixable, wrongTag, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset };
+module.exports = { DubSync, langFixable, pickTracks, syncSummary, syncable, uncheckedIds, describeOffset };

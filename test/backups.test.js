@@ -242,3 +242,29 @@ test('záloha ke kontrole nebo ještě neověřená se po retenci ani kvůli mí
   assert.strictEqual(expiryAt(list[1], 7), old + 30 * DAY);
   assert.deepStrictEqual(plan(list, { days: 7 }, old + 31 * DAY).map((x) => x.id), ['ok', 'rev', 'pend']);
 });
+
+test('zablokované sloučení: se zálohou se uklidí i donor a pracovní složka úlohy (jinak by zůstaly navždy)', async () => {
+  const { root, ctx, b, logs } = setup();
+  try {
+    const cleaned = [];
+    ctx.merger = { cleanup: async (j, opts) => { cleaned.push([j.id, opts]); if (j.id === 'eee') throw new Error('qBittorrent neodpovídá'); } };
+    const blocked = (id, extra = {}) => {
+      fs.mkdirSync(path.join(root, 'backup', id));
+      fs.writeFileSync(path.join(root, 'backup', id, 'Film.mkv'), 'x');
+      ctx.store.s.merges[id] = { id, type: 'merge', app: 'radarr', label: `Film ${id}`, state: 'blocked', finishedAt: Date.now() - 40 * DAY,
+        dir: path.join(root, id), backupDir: path.join(root, 'backup', id), backupUntil: Date.now() - DAY, ...extra };
+    };
+    b.remove('aaa', 'ručně');
+    assert.deepStrictEqual(cleaned, [], 'hotové sloučení po sobě uklidilo samo');
+    blocked('ddd');
+    b.remove('ddd', 'ručně');
+    assert.deepStrictEqual(cleaned, [['ddd', { deleteTorrent: true }]], 'torrent podle pravidel seedování, soubory s ním');
+    blocked('eee');
+    b.remove('eee', 'ručně');
+    await new Promise((r) => setImmediate(r));
+    assert.match(logs.at(-1), /qBittorrent neodpovídá/, 'chyba úklidu se jen zapíše');
+    blocked('fff', { dir: '/jinde/fff' });
+    b.remove('fff', 'ručně');
+    assert.strictEqual(cleaned.length, 2, 'složka mimo staging se nechává být');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

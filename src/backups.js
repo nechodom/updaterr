@@ -307,7 +307,14 @@ class Backups {
     const j = this.job(id);
     if (j) j.backupRemoved = true;
     // Opravené soubory zablokované opravy synchronizace (import neproběhl) jinak ve stagingu zůstanou navždy
-    if (j?.type === 'syncfix' && !j.active && j.dir && path.dirname(j.dir) === stagingFor(this.st, j.app)) fs.rmSync(j.dir, { recursive: true, force: true });
+    const own = j && !j.active && j.dir && path.dirname(j.dir) === stagingFor(this.st, j.app);
+    if (own && j.type === 'syncfix') fs.rmSync(j.dir, { recursive: true, force: true });
+    // Zablokované sloučení po sobě neuklízelo (import možná běžel): donor v qBittorrentu a složka úlohy by zůstaly
+    // navždy. Torrent podle pravidel seedování a „nikdy nemazat“ (merge.js cleanup), složka jen když torrent zmizí.
+    if (own && j.type === 'merge' && j.state === 'blocked') {
+      this.ctx.merger?.cleanup(j, { deleteTorrent: true })
+        .catch((e) => this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message })));
+    }
     this.ctx.store.save();
     this.ctx.store.log('info', I18N.t('backup.removed', { label: b.label, reason, freed: b.exclusive ? I18N.t('backup.freed', { gb: (b.exclusive / 1024 ** 3).toFixed(1) }) : '' }));
     return { removed: id };

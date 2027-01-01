@@ -334,3 +334,19 @@ test('počet epizod za číslem série není rozsah ("Season 1 25 Episodes")', (
   assert.deepStrictEqual(S.parseSeasons('Season 1-4'), [1, 2, 3, 4]);
   assert.deepStrictEqual(S.parseSeasons('Season.1.4.'), [1, 2, 3, 4]);
 });
+
+test('"S01 - 8 dílů" a "S01 - 5.1" jsou jedna série, "S01-S04.1080p" čtyři', () => {
+  const cases = [
+    ['Show S01 - 8 dilu (CZ)[1080p]', [1]],
+    ['Show S01 - 8 dílů (CZ)[1080p]', [1]],
+    ['Show S01 - 10 episodes 1080p', [1]],
+    ['Show S01 - 5.1 CZ 1080p', [1]],
+    ['Show S03 - 7.1 Atmos', [3]],
+    ['Show.S01-S04.1080p.WEB', [1, 2, 3, 4]],
+    ['Show.S01-04.720p.WEB', [1, 2, 3, 4]],
+    ['Show S01-S02 dily 1-20 (CZ)', [1, 2]],
+    ['Show.Season.1-4.1080p.WEB', [1, 2, 3, 4]],
+    ['Show Season 1 5.1 1080p', [1]],
+  ];
+  for (const [t, exp] of cases) assert.deepStrictEqual(S.parseSeasons(t), exp, t);
+});

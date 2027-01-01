@@ -5,7 +5,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const L = require('./lang');
-const S = require('./speech');
 const A = require('./audio');
 const { newId, stagingFor } = require('./store');
 const { refreshItem } = require('./library');
@@ -24,7 +23,8 @@ const trackName = (code) => {
   return n.charAt(0).toLocaleUpperCase(code) + n.slice(1);
 };
 const FRESH_MS = 20 * 60e3;
-const MAX_TRANSIENT = 20;                 // přechodných chyb po sobě (à 30 s), než to vzdáme
+const MAX_TRANSIENT = 20;                 // přechodných chyb po sobě (à 30 s), než se vzdá hlídání importu
+const REMOVAL_GIVE_UP_MS = 7 * 86400e3;   // jak dlouho zkoušet smazat donor, který qBittorrent nesmazal
 
 // Výpadek / restart Radarru, Sonarru nebo qBittorrentu – zkusit znovu při dalším ticku
 function isTransient(e) {
@@ -57,11 +57,17 @@ function altLangs(item) {
 // Záloha původního souboru před importem: hardlink (dokud je originál v knihovně, nezabírá místo navíc), jinak kopie.
 // Úklid záloh podle retence: backups.js.
 // Vrací 'hardlink' | 'kopie'; když nejde ani jedno, vyhodí chybu (a pak se nesmí importovat).
-function backupOriginal(file, backupDir) {
+// Kopie je asynchronní: desítky GB by jinak na minuty zastavily celý server (web, /api/health, ostatní úlohy).
+async function backupOriginal(file, backupDir) {
   fs.mkdirSync(backupDir, { recursive: true });
-  const dest = path.join(backupDir, path.basename(file));
+  let dest = path.join(backupDir, path.basename(file));
   try {
-    if (fs.existsSync(dest) && fs.statSync(dest).ino === fs.statSync(file).ino) return 'hardlink';
+    const st = fs.statSync(file);
+    const there = (d) => fs.statSync(d, { throwIfNoEntry: false });
+    // Pod jménem souboru už je něco jiného (po importu je v knihovně sloučený soubor a originál jen tady, nebo kopie
+    // přerušená pádem starší verze): nikdy nepřepisovat, tenhle soubor zálohovat vedle
+    if (there(dest) && there(dest).ino !== st.ino && there(dest).size !== st.size) dest += `.${st.ino}`;
+    if (there(dest)) return there(dest).ino === st.ino ? 'hardlink' : 'kopie';
     fs.linkSync(file, dest);
     return 'hardlink';
   } catch (e) {
@@ -69,7 +75,9 @@ function backupOriginal(file, backupDir) {
       const size = fs.statSync(file).size;
       const free = fs.statfsSync(backupDir);
       if (free.bavail * free.bsize < size * 1.05) throw new Error(I18N.t('merge.backupNoSpace'));
-      fs.copyFileSync(file, dest);
+      // (přes dočasné jméno: po přerušení nezůstane pod jménem zálohy nedokončená kopie)
+      await fs.promises.copyFile(file, `${dest}.part`);
+      fs.renameSync(`${dest}.part`, dest);
       return 'kopie';
     } catch (e2) {
       throw new Error(I18N.t('merge.backupFailed', { error: e.code || e.message, error2: e2.message }));
@@ -758,17 +766,30 @@ class Merger {
     if (this.running) return;
     this.running = true;
     try {
+      await this.retryRemovals().catch((e) => this.ctx.store.log('warn', e.message));
       for (const j of this.active()) {
         try {
           if (j.cancelRequested) { await this.cancelNow(j); continue; }
           if (j.state === 'downloading') await this.checkDownload(j);
           if (j.cancelRequested && j.active && j.state !== 'processing' && j.state !== 'importing') { await this.cancelNow(j); continue; }
+          if (j.state === 'ready' && j.waitUntil > Date.now()) continue; // pauza po chybě služby, viz níž
           if (j.state === 'ready') await this.process(j);
           if (j.state === 'importing') await this.checkImport(j);
           j.transientErrors = 0;
+          delete j.waits;
+          delete j.waitUntil;
         } catch (e) {
-          if (isTransient(e) && (j.transientErrors = (j.transientErrors || 0) + 1) < MAX_TRANSIENT) {
-            if (j.state === 'processing') j.state = 'ready';
+          // Stahování a zpracování na službu počká, jak dlouho bude třeba (úloha to říká a jde zrušit): vzdát to by
+          // smazalo stažený donor, a bez qBittorrentu ani to ne. Jen import se vzdává – neví se, jestli proběhl.
+          j.transientErrors = j.state === 'importing' ? (j.transientErrors || 0) + 1 : 0;
+          if (isTransient(e) && j.transientErrors < MAX_TRANSIENT) {
+            if (j.state === 'processing') {
+              j.state = 'ready';
+              // Další pokus může znamenat celé sloučení znovu: mezi pokusy čekat čím dál déle (30 s … 10 min),
+              // ať služba, která pořád vrací chybu, nenechá disk slučovat dokola
+              j.waits = (j.waits || 0) + 1;
+              j.waitUntil = Date.now() + Math.min(10 * 60e3, 30e3 * 2 ** (j.waits - 1));
+            }
             j.message = I18N.t('common.waitingForService', { error: e.message });
           } else {
             await this.fail(j, e.message).catch((e2) => {
@@ -933,7 +954,7 @@ class Merger {
   async checkSetDownload(j) {
     const st = this.st;
     const now = Date.now();
-    let size = 0, left = 0, done = 0, seeds = Infinity, speed = 0, nzbSpeed = 0;
+    let size = 0, left = 0, done = 0, seeds = Infinity, speed = 0, nzbSpeed = 0, paused = 0;
     const running = j.parts.filter((x) => !x.state);
     const mixed = new Set(running.map(D.protocolOf)).size > 1;
     const down = new Map(); // protokol → chyba klienta, který teď neodpovídá
@@ -960,7 +981,6 @@ class Merger {
         await this.dropPart(j, x, r.fail.reason, { blame: Boolean(r.fail.blame), into: r.fail.into, code: r.fail.code });
         continue;
       }
-      if (x === j.parts[0] && r.torrent) await this.stopEarlyFpsCheck(j, r.torrent);
       x.progress = r.progress;
       size += r.size;
       left += r.left;
@@ -969,6 +989,7 @@ class Merger {
       if (r.seeds != null) seeds = Math.min(seeds, r.seeds);
       x.complete = r.complete;
       if (x.complete) done++;
+      else if (r.paused) paused++; // člověk ho v klientu zastavil: úloha čeká a říká to
       // Čekání ve frontě klienta (limit souběžných stahování) není „bez pokroku“ – hodiny běží, až se rozjede
       this.noteProgress(x, r, now);
     }
@@ -989,7 +1010,7 @@ class Merger {
     const noSeeds = live.every(D.isUsenet);
     j.message = I18N.t(D.setKey('merge.set.progress', live), {
       done, total: live.length, alive: this.setAlive(noSeeds ? null : seeds === Infinity ? 0 : seeds), speed: (speed / 1024 ** 2).toFixed(1),
-      dropped: dropped ? I18N.t('merge.set.progressDropped', { count: dropped }) : '',
+      dropped: (dropped ? I18N.t('merge.set.progressDropped', { count: dropped }) : '') + (paused ? I18N.t('merge.set.progressPaused', { count: paused }) : ''),
     });
     if (j.lastLeft == null || left < j.lastLeft - 5e6) {
       j.lastProgressAt = now;
@@ -1068,7 +1089,6 @@ class Merger {
     j.timeleft = r.eta ? new Date(r.eta * 1000).toISOString().slice(11, 19) : null;
     j.message = r.text;
     this.noteProgress(j, r, now);
-    if (r.torrent) await this.stopEarlyFpsCheck(j, r.torrent);
     if (r.complete) {
       j.state = 'ready';
       this.log(j, 'info', I18N.t('merge.donorDone'));
@@ -1080,20 +1100,13 @@ class Merger {
   }
 
   // Pokrok donoru (x = úloha nebo díl sady): ubylo stahovat, NZBGet se posunul v opravě či rozbalování, nebo se čeká ve frontě
+  // (přibylo = magnet dostal metadata: bez nich „zbývá“ 0 a od té nuly by se pokrok už nikdy nepoznal)
   noteProgress(x, r, now) {
-    if (r.waiting || x.lastLeft == null || r.left < x.lastLeft - 5e6 || (r.step && r.step !== x.lastStep)) {
+    if (r.waiting || x.lastLeft == null || r.left < x.lastLeft - 5e6 || r.left > x.lastLeft || (r.step && r.step !== x.lastStep)) {
       x.lastProgressAt = now;
       x.lastLeft = r.left;
     }
     if (r.step) x.lastStep = r.step;
-  }
-
-  // Úloha z doby, kdy se fps ověřovala ze začátku donoru (sekvenční stahování): vypnout sekvenční stahování,
-  // jiná fps už donor nevylučuje – zvuk se přepočítá (findSync)
-  async stopEarlyFpsCheck(j, t) {
-    if (j.fpsCheck?.state !== 'pending') return;
-    await this.qbit.prioritizeStart(t, false).catch(() => {});
-    delete j.fpsCheck;
   }
 
   // Sada epizod se zpracovává po dávkách: hned jak se stáhne některý torrent, jeho epizody se sloučí
@@ -1153,9 +1166,11 @@ class Merger {
       const name = path.basename(t.path);
       if (!donor) {
         const dropped = j.parts?.find((x) => x.state === 'failed' && x.episodes?.some((e) => t.episodeNumbers.includes(e)));
+        // Díl dávky, který tu epizodu měl přinést a nemá ji: může za to on (zablokovat ho, zkusit jeho záložní zdroj)
+        const own = batch?.find((x) => x.episodes?.some((e) => t.episodeNumbers.includes(e)));
         results.push(dropped
           ? { ok: false, target: name, reason: I18N.t('merge.droppedResult', { reason: dropped.reason }), donor: true, dropped: true, code: 'torrent' }
-          : { ok: false, target: name, reason: I18N.t('merge.episodeMissing'), donor: true, code: 'episode' });
+          : { ok: false, ...(own ? { part: j.parts.indexOf(own) } : {}), target: name, reason: I18N.t('merge.episodeMissing'), donor: true, code: 'episode' });
         continue;
       }
       const part = donor.part ? j.parts.indexOf(donor.part) : undefined;
@@ -1195,7 +1210,7 @@ class Merger {
     j.beside = [];
     for (const r of ok) {
       try {
-        if (backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
+        if (await backupOriginal(r.path, j.backupDir) === 'kopie') r.backup = 'kopie';
         j.beside.push(Sidecars.keep(r.path, j.backupDir, r));
       } catch (e) {
         j.backupUntil ||= Date.now() + 86400e3; // u sady tam už můžou být originály z dřívější dávky s delší lhůtou
@@ -1562,7 +1577,7 @@ class Merger {
     const now = Date.now();
     const item0 = store.s.items[j.itemKey];
     const cur = item0 ? await refreshItem(this.ctx, item0) : null;
-    const replaced = cur && j.importedFileIds.every((id) => !cur.fileIds.includes(id));
+    const replaced = cur && j.importedFileIds.every((id) => !cur.fileIds.includes(id)) && !await this.stillMoving(j, now);
     if (replaced && (cur.mediaInfoKnown || now - j.importAt > 15 * 60e3)) {
       if (!await Sidecars.putBack(this.ctx, j, this.client(j.app), now)) return;
       const { mediaInfoKnown, ...current } = cur;
@@ -1614,6 +1629,26 @@ class Merger {
     }
   }
 
+  // Sonarr napřed zahodí záznam starého souboru, pak nový soubor přesune (z jiného disku kopíruje i minuty) a teprve
+  // potom ho zapíše. Mezitím staré id v seznamu není, ale import neskončil: epizoda je bez souboru. Radarr takhle
+  // vypadat nemůže (film bez souboru = čeká se dál). Vrací true, dokud se má čekat.
+  async stillMoving(j, now) {
+    if (j.app !== 'sonarr' || !j.importedFileIds.length) return false;
+    const eps = await this.ctx.sonarr.get('/episode', { seriesId: j.arrId });
+    const fresh = (e) => e.episodeFileId && !j.importedFileIds.includes(e.episodeFileId);
+    const open = (j.results || []).filter((r) => r.ok && !r.skipped && j.importedFileIds.includes(r.fileId)
+      && eps.some((e) => r.episodeIds?.includes(e.id) && !fresh(e)));
+    // Sloučený soubor pořád leží v out/ → Sonarr ho ještě čte. Je-li pryč a epizoda soubor nemá ani za dvě minuty,
+    // smazal ho mezitím člověk – kvůli tomu úloha nemá čekat, až se zablokuje.
+    if (open.some((r) => r.out && fs.existsSync(r.out))) delete j.movedAt;
+    else if (open.length) j.movedAt ??= now;
+    if (!open.length || now - j.movedAt >= 2 * 60e3) {
+      delete j.movedAt;
+      return false;
+    }
+    return true;
+  }
+
   // Sada se sloučila jen zčásti (část torrentů se nestáhla): hned hledat donory pro epizody, které jazyk pořád
   // nemají. S retryOnStall se nový donor rovnou stáhne (počítá se jako další pokus), jinak zůstane v Návrzích.
   async followUpMissing(j) {
@@ -1651,6 +1686,7 @@ class Merger {
         if (await this.dispose(j, x, { remove: deleteTorrent })) stays = true;
       } catch (e) {
         if (!D.isUsenet(x)) stays = true; // torrent možná zůstal → pracovní složku s jeho soubory nechat
+        if (deleteTorrent && !D.isUsenet(x)) this.deleteLater(j, x);
         if (deleteTorrent) this.ctx.store.log('warn', I18N.t('merge.deleteDonorFailed', { label: j.label, error: e.message }));
       }
     }
@@ -1660,6 +1696,7 @@ class Merger {
         if (await this.dispose(j, { ...x, hash: null })) stays = true;
       } catch (e) {
         stays = true;
+        this.deleteLater(j, { ...x, hash: null });
         this.ctx.store.log('warn', I18N.t('merge.deletePartFailed', { label: j.label, title: x.title, error: e.message }));
       }
     }
@@ -1677,6 +1714,45 @@ class Merger {
     if (!stays && (deleteTorrent || !torrents)) fs.rmSync(j.dir, { recursive: true, force: true });
     // Prázdné složky dílů z Usenetu by držely složku úlohy i po doseedování torrentů
     else for (const x of parts) if (D.isUsenet(x) && x.dir) try { fs.rmdirSync(x.dir); } catch { /* není prázdná nebo už není */ }
+  }
+
+  // Donor, který se na konci úlohy nepodařilo z qBittorrentu smazat (neodpovídal): zapamatovat a zkoušet dál, jako
+  // usenet.js u NZBGetu. Jinak by po návratu qBittorrentu seedoval bez limitu a se soubory zůstal ve stagingu navždy.
+  deleteLater(j, x) {
+    const tag = x.tag || `ujob-${j.id}`;
+    (this.ctx.store.s.torrentRemovals ??= {})[tag] = {
+      tag, tags: [...new Set([`ujob-${j.id}`, tag])].join(','), hash: x.hash || null, app: j.app, indexerId: x.indexerId ?? j.candidate?.indexerId ?? null,
+      pack: j.app === 'sonarr' && !j.parts, dir: x.dir || j.dir, root: j.dir, label: j.label, title: x.title || j.title, since: Date.now(),
+    };
+  }
+
+  // Jednou za kolo. O tom, jestli torrent opravdu zmizí, rozhoduje seeding.js (nikdy nemazat, doseedování) – soubory
+  // se mažou, jen když zmizel.
+  async retryRemovals() {
+    const { store } = this.ctx;
+    const list = store.s.torrentRemovals || {};
+    if (!Object.keys(list).length || !this.qbit?.enabled) return;
+    for (const [tag, r] of Object.entries(list)) {
+      let res;
+      try {
+        res = await this.seeding.release({ ...r, remove: true });
+      } catch {
+        if (Date.now() - r.since < REMOVAL_GIVE_UP_MS) break; // qBittorrent pořád neodpovídá – ostatní by dopadly stejně
+        store.log('warn', I18N.t('merge.deleteGaveUp', { label: r.label, title: r.title }));
+        delete list[tag];
+        continue;
+      }
+      delete list[tag];
+      if (res !== 'deleted' && res !== 'gone') continue;
+      await this.qbit.deleteTags(r.tags).catch(() => {});
+      store.log('info', I18N.t('merge.deletedLater', { label: r.label, title: r.title }));
+      const inside = (d) => d === r.root || d.startsWith(r.root + path.sep);
+      if (!r.dir || !r.root || !inside(r.dir)) continue;
+      fs.rmSync(r.dir, { recursive: true, force: true });
+      // (prázdné složky nad ní až po složku úlohy, ne výš)
+      for (let d = path.dirname(r.dir); inside(d); d = path.dirname(d)) try { fs.rmdirSync(d); } catch { break; }
+    }
+    store.save();
   }
 
   // Torrenty sady, se kterými sloučení neprošlo, zapamatovat jako nevhodné donory (každý zvlášť).

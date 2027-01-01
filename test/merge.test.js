@@ -864,7 +864,6 @@ test('sada epizod jako donor: víc torrentů v jedné úloze, epizoda podle torr
       byTag: async (tag) => torrents[tag] || null,
       files: async (h) => Object.values(torrents).find((t) => t.hash === h).files,
       setFilePriority: async (h, ids, prio) => calls.push(['prio', h, ids, prio]),
-      prioritizeStart: async () => {},
       unlimitShare: async (h) => calls.push(['unlimit', h]),
       delete: async (h) => calls.push(['delete', h]),
     };
@@ -952,7 +951,6 @@ test('sada epizod: stažené epizody se hned sloučí a naimportují, vadný tor
       byTag: async (tag) => torrents[tag] || null,
       files: async (h) => Object.values(torrents).find((t) => t.hash === h).files,
       setFilePriority: async () => {},
-      prioritizeStart: async () => {},
       unlimitShare: async (h) => calls.push(['unlimit', h]),
       delete: async (h) => { calls.push(['delete', h]); for (const [k, t] of Object.entries(torrents)) if (t.hash === h) delete torrents[k]; },
       deleteTags: async () => {},
@@ -1097,7 +1095,6 @@ function fallbackFixture(dir, { first = 'tz' } = {}) {
     byTag: async (tag) => torrents[tag] || null,
     files: async (h) => Object.values(torrents).find((t) => t.hash === h)?.files || [],
     setFilePriority: async () => {},
-    prioritizeStart: async () => {},
     unlimitShare: async () => {},
     delete: async (h) => { for (const [k, t] of Object.entries(torrents)) if (t.hash === h) delete torrents[k]; },
     deleteTags: async () => {},
@@ -1216,6 +1213,26 @@ test('sada epizod: torrent čekající ve frontě qBittorrentu není mrtvý, zas
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('sada epizod: torrent, který člověk v qBittorrentu pozastavil, není mrtvý', async () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-fb-'));
+  try {
+    const { m, torrents } = fallbackFixture(dir);
+    const j = await m.start('p', 0);
+    await m.checkDownload(j); // výběr souborů
+    await m.checkDownload(j); // první průběh
+    torrents[j.parts[0].tag].state = 'pausedDL';  // qBittorrent 4
+    torrents[j.parts[1].tag].state = 'stoppedDL'; // qBittorrent 5
+    torrents[j.parts[2].tag].state = 'stalledDL';
+    for (const x of j.parts) x.lastProgressAt = Date.now() - 4 * 3600e3;
+    await m.checkDownload(j);
+    assert.deepStrictEqual(j.parts.map((x) => [x.guid, x.state || null]), [['tz1', null], ['tz2', null], ['sk3', null]], 'jen E03 dostala záložní zdroj');
+    assert.deepStrictEqual([j.state, j.active], ['downloading', true]);
+    await m.checkDownload(j);
+    assert.match(j.message, /pozastaveno v klientu: 2/, 'úloha říká, proč stojí');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('cleanup smaže z qBittorrentu i ujob tagy (jinak v něm zůstanou po smazaném torrentu)', async () => {
   const os = require('node:os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updaterr-ctags-'));
@@ -1305,4 +1322,240 @@ test('sada: když neprojde žádný díl, úloha selže – není to „stopu u�
   await m.process(j);
   assert.strictEqual(j.state, 'failed');
   assert.strictEqual(j.active, false);
+});
+
+test('set: an episode its torrent does not hold is the fault of that torrent – its fallback source takes over', async (t) => {
+  const { m, part, job } = batchFixture(t);
+  const j = job([part(1, { alts: [{ guid: 'a1', title: 'záložní', downloadUrl: 'http://x/a1' }] })]);
+  m.targets = async () => [{ path: '/x/1.mkv', episodeNumbers: [1] }];
+  m.donorFiles = async (jj, x) => [{ path: '/d/Show.S01E02.mkv', size: 5, ep: { s: 1, e: 2 }, part: x }]; // the file is named as another episode
+  await m.process(j);
+  assert.strictEqual(j.parts[0].title, 'záložní');
+  assert.strictEqual(j.parts[0].state, undefined);
+  assert.strictEqual(j.state, 'downloading');
+  assert.deepStrictEqual(Object.values(m.ctx.store.s.badDonors).map((b) => b.guids), [['g1']], 'and it is not downloaded again');
+});
+
+// --- One film donor -----------------------------------------------------------------------------------
+async function at(ms, fn) {
+  const real = Date.now;
+  Date.now = () => ms;
+  try { return await fn(); } finally { Date.now = real; }
+}
+const HOUR = 3600e3;
+
+// `w.q` is what qBittorrent says about the torrent now; `w.down` = neither qBittorrent nor Radarr answers
+function filmFixture(t, settings = {}) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'updaterr-film-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = {
+    settings: { ...DEFAULT_SETTINGS, stagingDir: dir, retryOnStall: false, ...settings }, logs: [], save() {}, log(level, msg) { this.logs.push(msg); },
+    s: { merges: {}, proposals: {}, items: { 'radarr:1': { key: 'radarr:1', app: 'radarr', arrId: 1 } }, ignoredGuids: {}, badDonors: {}, badDonorsBackfilled: true, mismatchUnblocked: true, retimeUnblocked: true },
+  };
+  const w = { dir, store, deleted: [], down: false,
+    q: { hash: 'aa', save_path: path.join(dir, 'f1', 'donor'), state: 'downloading', amount_left: 10e9, size: 10e9, progress: 0, dlspeed: 0, num_seeds: 1 },
+    files: [{ index: 0, name: 'Donor.mkv', size: 10e9, priority: 1 }] };
+  const up = (v) => { if (w.down) throw new TypeError('fetch failed'); return v; };
+  const qbit = { enabled: true, byTag: async () => up(w.q), byHashes: async () => up([w.q]), unlimitShare: async () => up(), files: async () => up(w.files),
+    setFilePriority: async () => up(), setShareLimits: async () => up(), delete: async (h) => { up(); w.deleted.push(h); }, deleteTags: async () => up() };
+  w.m = new Merger({ store, qbit, radarr: { get: async () => up({ movieFile: null }) }, notify: { download: async () => {} } });
+  w.j = { id: 'f1', label: 'Film', app: 'radarr', arrId: 1, itemKey: 'radarr:1', title: 'Donor', guid: 'g', need: 'cs', dir: path.join(dir, 'f1'),
+    state: 'downloading', active: true, grabbedAt: Date.now(), lastProgressAt: Date.now(), attempt: 1, prev: {} };
+  store.s.merges.f1 = w.j;
+  return w;
+}
+
+test('a film donor from a magnet: progress counts from the moment its metadata came; with none it is dead after stallHours', async (t) => {
+  const magnet = () => {
+    const w = filmFixture(t);
+    Object.assign(w.q, { state: 'metaDL', amount_left: 0, size: 0 });
+    w.all = w.files;
+    w.files = [];
+    w.j.grabbedAt = w.j.lastProgressAt = 0;
+    return w;
+  };
+  let w = magnet();
+  await at(0, () => w.m.checkDownload(w.j)); // seen before the metadata: nothing is "left to download" yet
+  Object.assign(w.q, { state: 'downloading', amount_left: 10e9, size: 10e9 });
+  w.files = w.all;
+  await at(1 * HOUR, () => w.m.checkDownload(w.j)); // the metadata came, the files are chosen
+  for (const [h, left] of [[1.01, 10e9], [2.5, 9e9], [4, 8e9], [5.5, 7e9]]) {
+    w.q.amount_left = left;
+    await at(h * HOUR, () => w.m.checkDownload(w.j));
+  }
+  assert.deepStrictEqual([w.j.state, w.j.active], ['downloading', true], 'a torrent that downloads is not dead');
+  assert.deepStrictEqual(w.store.s.badDonors, {});
+
+  w = magnet();
+  await at(0, () => w.m.checkDownload(w.j));
+  await at(2 * HOUR, () => w.m.checkDownload(w.j));
+  assert.strictEqual(w.j.active, true);
+  await at(3.1 * HOUR, () => w.m.checkDownload(w.j));
+  assert.strictEqual(w.j.state, 'failed', 'it does not hang for ever');
+});
+
+test('a torrent qBittorrent is still moving or checking is not finished yet', async (t) => {
+  const w = filmFixture(t);
+  await w.m.checkDownload(w.j); // the files are chosen
+  Object.assign(w.q, { progress: 1, amount_left: 0 });
+  for (const state of ['moving', 'checkingUP', 'checkingResumeData']) {
+    w.q.state = state;
+    await w.m.checkDownload(w.j);
+    assert.strictEqual(w.j.state, 'downloading', state);
+  }
+  w.q.state = 'uploading';
+  await w.m.checkDownload(w.j);
+  assert.strictEqual(w.j.state, 'ready');
+});
+
+test('a film donor paused by hand is not dead: the job says so and can be cancelled', async (t) => {
+  const w = filmFixture(t);
+  await w.m.checkDownload(w.j);
+  await w.m.checkDownload(w.j);
+  for (const state of ['pausedDL', 'stoppedDL']) {
+    w.q.state = state;
+    w.j.lastProgressAt = Date.now() - 4 * HOUR;
+    await w.m.checkDownload(w.j);
+    assert.deepStrictEqual([w.j.state, w.j.active], ['downloading', true], state);
+    assert.match(w.j.message, /pozastaven/);
+  }
+  await w.m.cancel('f1');
+  assert.strictEqual(w.j.state, 'cancelled');
+  assert.deepStrictEqual(w.deleted, ['aa']);
+});
+
+test('an outage does not end a job that is downloading or ready – only an import is given up, and nothing is deleted then', async (t) => {
+  const w = filmFixture(t);
+  w.down = true;
+  for (let i = 0; i < 25; i++) await w.m.tick();
+  assert.deepStrictEqual([w.j.state, w.j.active], ['downloading', true], 'qBittorrent down for over 10 minutes');
+  assert.match(w.j.message, /fetch failed/);
+  w.j.state = 'ready';
+  for (let i = 0; i < 25; i++) await w.m.tick();
+  assert.deepStrictEqual([w.j.state, w.j.active], ['ready', true], 'Radarr down: the downloaded donor stays');
+  // A retry may repeat the whole merge, so it is not tried on every tick: 25 ticks in a row made one attempt
+  assert.strictEqual(w.j.waits, 1);
+  assert.ok(w.j.waitUntil > Date.now() && w.j.waitUntil <= Date.now() + 30e3);
+  w.j.waitUntil = Date.now() - 1;
+  await w.m.tick();
+  assert.ok(w.j.waits === 2 && w.j.waitUntil > Date.now() + 30e3, 'the pause grows with every failed attempt');
+  Object.assign(w.j, { state: 'importing', importAt: Date.now(), importedFileIds: [1] });
+  for (let i = 0; i < 19; i++) await w.m.tick();
+  assert.strictEqual(w.j.state, 'importing', 'the time spent waiting before does not count');
+  await w.m.tick();
+  assert.strictEqual(w.j.state, 'blocked', 'whether the import went through is not known');
+  assert.deepStrictEqual(w.deleted, []);
+});
+
+test('a donor torrent qBittorrent could not delete is deleted later; its files stay until then', async (t) => {
+  const w = filmFixture(t);
+  const donor = path.join(w.j.dir, 'donor', 'Donor.mkv');
+  const put = () => { fs.mkdirSync(path.dirname(donor), { recursive: true }); fs.writeFileSync(donor, 'x'); };
+  put();
+  w.j.hash = 'aa';
+  w.down = true;
+  await w.m.cancel('f1'); // cancelling works while qBittorrent is down
+  assert.strictEqual(w.j.state, 'cancelled');
+  assert.ok(fs.existsSync(donor), 'the torrent may still be there, so its files stay');
+  assert.deepStrictEqual(Object.keys(w.store.s.torrentRemovals), ['ujob-f1']);
+  await w.m.tick();
+  assert.ok(w.store.s.torrentRemovals['ujob-f1'], 'still down');
+  w.down = false;
+  await w.m.tick();
+  assert.deepStrictEqual(w.deleted, ['aa']);
+  assert.ok(!fs.existsSync(w.j.dir));
+  assert.deepStrictEqual(w.store.s.torrentRemovals, {});
+
+  // The list does not grow for ever: after a week it is given up, and the files are left alone
+  const rec = (since) => ({ 'ujob-x': { tag: 'ujob-x', tags: 'ujob-x', hash: 'bb', app: 'radarr', dir: path.dirname(donor), root: w.j.dir, label: 'Film', title: 'Donor', since } });
+  put();
+  w.store.s.torrentRemovals = rec(Date.now() - 8 * 86400e3);
+  w.down = true;
+  await w.m.tick();
+  assert.deepStrictEqual(w.store.s.torrentRemovals, {});
+  assert.match(w.store.logs.at(-1), /ručně/);
+  assert.ok(fs.existsSync(donor));
+  // "Never delete torrents" turned on in the meantime: the torrent and its files stay
+  w.down = false;
+  w.store.settings.qbitKeepTorrents = true;
+  w.store.s.torrentRemovals = rec(Date.now());
+  await w.m.tick();
+  assert.deepStrictEqual([w.store.s.torrentRemovals, w.deleted, fs.existsSync(donor)], [{}, ['aa'], true]);
+});
+
+test('Sonarr: an import is over when every imported episode has its new file, not while one is still being moved', async (t) => {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'updaterr-imp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = { settings: { ...DEFAULT_SETTINGS, stagingDir: dir }, save() {}, log() {},
+    s: { merges: {}, proposals: {}, ignoredGuids: {}, badDonors: {}, badDonorsBackfilled: true, mismatchUnblocked: true, retimeUnblocked: true,
+      items: { 'sonarr:3:1': { key: 'sonarr:3:1', app: 'sonarr', arrId: 3, season: 1, origLang: 'en', current: { tier: 1, fileIds: [201, 202], files: 2 } } } } };
+  const file = (id, n) => ({ id, seasonNumber: 1, episodeNumber: n, quality: { quality: { name: 'WEBDL-1080p', resolution: 1080 } }, mediaInfo: { audioLanguages: 'English/Czech', videoCodec: 'x265' } });
+  const episode = (n, episodeFileId) => ({ id: 100 + n, seasonNumber: 1, episodeNumber: n, episodeFileId });
+  const lib = { files: [], eps: [] };
+  const sonarr = { get: async (p) => (p === '/episode' ? lib.eps : lib.files) };
+  const m = new Merger({ store, sonarr, qbit: { enabled: true, byTag: async () => null, deleteTags: async () => {} }, notify: { download: async () => {} } });
+  const out = (id, n) => path.join(dir, id, 'out', `E0${n}.mkv`);
+  const job = (id) => ({ id, type: 'merge', label: 'Show S01', app: 'sonarr', arrId: 3, season: 1, itemKey: 'sonarr:3:1', need: 'cs', dir: path.join(dir, id),
+    state: 'importing', active: true, importAt: Date.now() - 60e3, importedFileIds: [201, 202], prev: { tier: 1 },
+    results: [1, 2].map((n) => ({ ok: true, target: `E0${n}.mkv`, fileId: 200 + n, episodeIds: [100 + n], out: out(id, n), offsetMs: 0 })) });
+
+  // E01 is in. Sonarr dropped the old file of E02 and is still copying the new one from out/
+  const j = job('a');
+  fs.mkdirSync(path.dirname(out('a', 2)), { recursive: true });
+  fs.writeFileSync(out('a', 2), 'merged');
+  Object.assign(lib, { files: [file(301, 1)], eps: [episode(1, 301), episode(2, 0)] });
+  await m.checkImport(j);
+  assert.strictEqual(j.state, 'importing');
+  assert.ok(fs.existsSync(out('a', 2)), 'the file Sonarr is reading is not deleted');
+  fs.rmSync(out('a', 2));
+  Object.assign(lib, { files: [file(301, 1), file(302, 2)], eps: [episode(1, 301), episode(2, 302)] });
+  await m.checkImport(j);
+  assert.strictEqual(j.state, 'done');
+  assert.deepStrictEqual(store.s.items['sonarr:3:1'].current.fileIds, [301, 302]);
+
+  // The user deleted the new file of E02 right after the import: the job ends, it does not wait until it is blocked
+  const k = job('b');
+  Object.assign(lib, { files: [file(301, 1)], eps: [episode(1, 301), episode(2, 0)] });
+  const T = Date.now();
+  await at(T, () => m.checkImport(k));
+  assert.strictEqual(k.state, 'importing', 'a moment between the move and the new record');
+  await at(T + 3 * 60e3, () => m.checkImport(k));
+  assert.strictEqual(k.state, 'done');
+});
+
+test('backupOriginal: a hardlink, else a copy that does not stop the server; a backup that is there is never overwritten', async (t) => {
+  const { backupOriginal } = require('../src/merge');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'updaterr-bak-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'Film.mkv');
+  const read = (d) => fs.readFileSync(path.join(d, 'Film.mkv'), 'utf8');
+  fs.writeFileSync(file, 'original');
+  const linked = path.join(dir, 'backup', 'a');
+  const p = backupOriginal(file, linked);
+  assert.ok(p instanceof Promise, 'copying tens of GB must not block the event loop');
+  assert.strictEqual(await p, 'hardlink');
+  assert.strictEqual(fs.statSync(path.join(linked, 'Film.mkv')).ino, fs.statSync(file).ino);
+  assert.strictEqual(await backupOriginal(file, linked), 'hardlink', 'the job ran again');
+
+  // Staging on another filesystem: a copy
+  const link = fs.linkSync;
+  t.after(() => { fs.linkSync = link; });
+  fs.linkSync = () => { throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' }); };
+  const copied = path.join(dir, 'backup', 'b');
+  assert.strictEqual(await backupOriginal(file, copied), 'kopie');
+  assert.strictEqual(read(copied), 'original');
+  assert.deepStrictEqual(fs.readdirSync(copied), ['Film.mkv'], 'nothing half-written is left behind');
+
+  // The import went through and the job ran again: the library file is the merged one now, the backup keeps the original
+  fs.rmSync(file);
+  fs.writeFileSync(file, 'merged');
+  for (const d of [copied, linked]) {
+    await backupOriginal(file, d);
+    assert.strictEqual(read(d), 'original');
+    // (a copy cut short by a crash of an older version would look the same, so the file of now is kept beside it)
+    const beside = fs.readdirSync(d).filter((n) => n !== 'Film.mkv');
+    assert.deepStrictEqual(beside.map((n) => fs.readFileSync(path.join(d, n), 'utf8')), ['merged']);
+    await backupOriginal(file, d);
+    assert.strictEqual(fs.readdirSync(d).length, 2, 'once');
+  }
 });

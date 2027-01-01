@@ -84,3 +84,112 @@ test('úklid: vyřízené návrhy se zmenší na vybraného kandidáta, staré z
     assert.strictEqual(compactProposal(P.exp), false, 'podruhé už nic');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('úklid: donor, jehož torrent se nestáhl, se po 90 dnech zapomene – nevhodný obsah zůstává', () => {
+  const dir = tmpDir();
+  try {
+    const st = new Store(dir);
+    const now = Date.parse('2026-10-19T12:00:00Z');
+    const day = 86400e3;
+    const donor = (id, code, age) => ({ id, itemKey: 'radarr:1', title: id, norm: id, hashes: [], guids: [id], jobs: ['j'], reason: 'x', code, at: now - age * day });
+    st.s.badDonors = { dead: donor('dead', 'torrent', 91), recent: donor('recent', 'torrent', 10), cut: donor('cut', 'length', 200), legacy: donor('legacy', null, 200) };
+    st.prune(now);
+    assert.deepStrictEqual(Object.keys(st.s.badDonors).sort(), ['cut', 'legacy', 'recent']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('state.json nejde zapsat: chyba jde do logu (a do zvonku) jednou, ne při každém dalším pokusu', async () => {
+  const dir = tmpDir();
+  const real = { log: console.log, error: console.error };
+  let attempts = 0; // každý neúspěšný zápis skončí jedním řádkem: poprvé v logu, pak jen na stderr
+  console.log = () => {};
+  console.error = () => { attempts++; };
+  const until = async (fn) => { for (let i = 0; i < 300 && !fn(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(fn(), 'zápis nedoběhl'); };
+  try {
+    const st = new Store(dir);
+    const bell = [];
+    st.onLog = (e) => { if (e.level === 'error') { bell.push(e.msg); attempts++; } };
+    const tmp = path.join(dir, 'state.json.tmp');
+    fs.mkdirSync(tmp); // místo dočasného souboru složka: zápis selže (i pod rootem), jako u složky bez práv
+    st.save(1);
+    await until(() => attempts >= 1);
+    assert.strictEqual(bell.length, 1);
+    assert.match(bell[0], /state\.json/);
+    assert.match(st.s.log.at(-1).msg, /state\.json/);
+    st.save(1);
+    await until(() => attempts >= 2);
+    assert.strictEqual(bell.length, 1, 'stejná chyba se podruhé do zvonku nedává');
+    assert.ok(!fs.existsSync(path.join(dir, 'state.json')));
+    fs.rmdirSync(tmp);
+    st.save(1);
+    await until(() => fs.existsSync(path.join(dir, 'state.json')));
+    fs.mkdirSync(tmp);
+    st.save(1);
+    await until(() => attempts >= 3);
+    assert.strictEqual(bell.length, 2, 'po úspěšném zápisu se nová chyba ohlásí znovu');
+    clearTimeout(st.timer);
+  } finally {
+    Object.assign(console, real);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('log stav nezapisuje každé 2 s: počká, běžné uložení ho předběhne a ukončení zapíše všechno', (t) => {
+  const dir = tmpDir();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const st = new Store(dir);
+    let writes = 0;
+    st.write = async () => { writes++; };
+    quiet(() => st.log('info', 'první'));
+    t.mock.timers.tick(5000);
+    assert.strictEqual(writes, 0, 'samotný řádek logu stav hned nezapisuje');
+    st.save();
+    t.mock.timers.tick(2000);
+    assert.strictEqual(writes, 1, 'běžné uložení zapíše do 2 s, i když čeká pomalý zápis logu');
+    t.mock.timers.tick(60_000);
+    assert.strictEqual(writes, 1, 'odložený zápis logu už neběží podruhé');
+    quiet(() => st.log('info', 'druhý'));
+    t.mock.timers.tick(30_000);
+    assert.strictEqual(writes, 2, 'log se zapíše nejpozději za půl minuty');
+    st.save();
+    quiet(() => st.log('info', 'třetí'));
+    t.mock.timers.tick(2000);
+    assert.strictEqual(writes, 3, 'řádek logu čekající běžné uložení neodloží');
+    quiet(() => st.log('info', 'poslední'));
+    st.flush();
+    assert.match(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'), /poslední/, 'ukončení zapíše i to, co čekalo');
+    t.mock.timers.tick(60_000);
+    assert.strictEqual(writes, 3, 'po ukončení žádný časovač nezbyl');
+  } finally {
+    t.mock.timers.reset();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('proměnné prostředí platí i po prvním spuštění: UPDATE_CHECK=false, PRIMARY_LANGUAGE, kategorie', () => {
+  const dir = tmpDir();
+  const names = ['UPDATE_CHECK', 'PRIMARY_LANGUAGE', 'QBIT_CATEGORY', 'NZBGET_CATEGORY'];
+  const keep = { ...process.env };
+  const saved = (settings) => fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ settings }));
+  try {
+    saved({ updateCheck: true, language: '', secondLanguage: 'en', qbitCategory: 'updaterr', nzbgetCategory: 'updaterr' });
+    Object.assign(process.env, { UPDATE_CHECK: 'false', PRIMARY_LANGUAGE: 'de', QBIT_CATEGORY: 'dub-torrents', NZBGET_CATEGORY: 'dub-nzb' });
+    let st = quiet(() => new Store(dir)).settings;
+    assert.strictEqual(st.updateCheck, false, 'UPDATE_CHECK=false vypne kontrolu i s uloženým „zapnuto“');
+    assert.strictEqual(st.language, 'de', 'prázdný uložený jazyk se vezme z PRIMARY_LANGUAGE');
+    assert.strictEqual(st.qbitCategory, 'dub-torrents');
+    assert.strictEqual(st.nzbgetCategory, 'dub-nzb');
+
+    saved({ updateCheck: true, language: 'cs', secondLanguage: 'en', qbitCategory: 'moje', nzbgetCategory: 'moje-nzb' });
+    for (const k of names) if (k !== 'PRIMARY_LANGUAGE') delete process.env[k];
+    st = quiet(() => new Store(dir)).settings;
+    assert.strictEqual(st.updateCheck, true, 'bez proměnné platí uložená hodnota');
+    assert.strictEqual(st.language, 'cs', 'jazyk vybraný ve webu má přednost před PRIMARY_LANGUAGE');
+    assert.strictEqual(st.qbitCategory, 'moje');
+    assert.strictEqual(st.nzbgetCategory, 'moje-nzb');
+  } finally {
+    for (const k of names) if (k in keep) process.env[k] = keep[k]; else delete process.env[k];
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

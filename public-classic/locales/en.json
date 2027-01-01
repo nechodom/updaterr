@@ -486,7 +486,7 @@
   "settings.about.title": "About",
   "settings.about.lead": "The version of Updaterr and links to the project: source code, documentation, bug reports and releases.",
   "settings.about.version.label": "Updaterr {version}",
-  "settings.about.version.help": "The installed version. Updating is up to you: git pull && docker compose up -d --build.",
+  "settings.about.version.help": "The installed version. Updating (git pull && docker compose up -d --build) is up to you.",
   "settings.about.repo.label": "Source code",
   "settings.about.repo.help": "The project's repository on GitHub. MIT licence.",
   "settings.about.docs.label": "Documentation",

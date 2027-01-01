@@ -170,4 +170,4 @@ async function check({ model }) {
   return done({ device: b.device, model: path.basename(model), gpu, cpu });
 }
 
-module.exports = { BIN, usable, summary, check, noteRun, noteFailure, parseBackend, parseTimings, renderNodes };
+module.exports = { BIN, usable, summary, check, noteRun, noteFailure, parseBackend, parseTimings };

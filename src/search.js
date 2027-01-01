@@ -200,7 +200,8 @@ function judge(cur, tier, res, st, sc = (x) => x, { vc = null, want = null, lang
   if (want && cur.vcodec != null && cur.vcodec < want && vc != null && vc >= want && sc(tier) >= sc(cur.tier) && res >= cur.res) {
     return verdict('codec');
   }
-  if (tier === cur.tier && st.qualityUpgrades && res > cur.res) {
+  // (with wanted languages a release that has them and one more is as good: CZ → CZ + EN in a better picture)
+  if (sc(tier) === sc(cur.tier) && tier >= cur.tier && st.qualityUpgrades && res > cur.res) {
     codecDrop();
     return verdict('quality');
   }
@@ -558,7 +559,8 @@ const truncatedWarning = (cur) => t('search.warn.truncated', { file: cur.truncat
 function arrange(main, merges) {
   if (!merges.length) return main;
   const best = main[0];
-  const mergeFirst = !best || best.tier < 3 || lowerRes(best);
+  // (a guessed language too: a sure added track must not wait behind a guess, nor lose its automatic download to it)
+  const mergeFirst = !best || best.tier < 3 || lowerRes(best) || best.confidence === 'guess';
   return mergeFirst ? [...merges, ...main] : [...main, ...merges];
 }
 
@@ -633,6 +635,9 @@ function evaluateEpisodeSet(item, releases, ctx, { episodes, files }) {
     const kept = have.map((e) => e.num).filter((n) => !nums.includes(n)).sort((a, b) => a - b);
     // výsledná úroveň série: vybrané releasy + epizody, které zůstanou
     const tier = Math.min(...parts.map((p) => p.tier), ...have.filter((e) => !needing.includes(e)).map((e) => e.state.tier));
+    // S01E01-02 přepíše i epizodu, která má teď lepší jazyk než release (úrovně releasů, které něco zhorší)
+    const worse = parts.flatMap((p) => have.filter((e) => p.ids.includes(e.id) && sc(e.state.tier) > sc(p.tier)).map(() => p.tier));
+    if (worse.length) warnings.add(t('search.warn.worsens', { count: worse.length, tier: L.tierLabel(Math.min(...worse)) }));
     if (!L.audioVerified(cur)) warnings.add(t('search.warn.currentGuessed'));
     if (confidence === 'guess') warnings.add(t('search.warn.releaseGuess'));
     if (seeders != null && seeders < st.minSeeders * 3) warnings.add(t('search.warn.lowSeeds'));
@@ -662,6 +667,7 @@ function evaluateEpisodeSet(item, releases, ctx, { episodes, files }) {
       kind: 'language',
       warnings: [...warnings],
       ...(lower ? { lowerRes: true } : {}),
+      ...(worse.length ? { worsens: worse.length } : {}),
       ageDays: Math.max(...parts.map((p) => Math.round(p.r.ageHours != null ? p.r.ageHours / 24 : p.r.age || 0))),
       infoUrl: parts.length === 1 ? first.infoUrl || first.commentUrl || null : null,
       arrRejections: [],
@@ -1080,7 +1086,10 @@ class Searcher {
       // z ruční fronty (Hledat znovu, webhook, změna v knihovně) vždy čerstvě, plánovaná kontrola smí z paměti
       await searchItem(this.ctx, item, { reason: job.reason, fresh: idx >= 0 });
     } catch (e) {
-      item.lastSearchedAt = new Date().toISOString();
+      // Výpadek Radarru/Sonarru není prohledaná položka (jinak by za noc odložil stovky položek o recheckDays):
+      // chvíli počkat a vzít ji znovu
+      if (require('./merge').isTransient(e)) this.lastAutoAt = Date.now() + 5 * 60e3;
+      else item.lastSearchedAt = new Date().toISOString();
       item.lastResult = { error: e.message };
       store.log('error', t('search.failed', { label: itemLabel(item), error: e.message }));
     } finally {
@@ -1094,6 +1103,6 @@ class Searcher {
 module.exports = {
   cachedSearch,
   Searcher, searchItem, evaluateReleases, evaluateEpisodeSet, evaluateMergeSet, fetchReleases, itemNeeds, itemLabel, seasonLabel,
-  combineCurrent, rejectProposal, reopenProposal, proposalKeys, expireStaleProposals, groupKeyOf, HARD_REJECT, rejectionsOf, isLocalIndexer,
-  candId, resolveCandidate, lowerRes, cutMatchCandidates, withCutMatch, basicReject, makeCandidate, rank, releaseRes, packLangs, judge, worsenedEpisodes,
+  combineCurrent, rejectProposal, reopenProposal, proposalKeys, expireStaleProposals, HARD_REJECT, rejectionsOf, isLocalIndexer,
+  candId, resolveCandidate, lowerRes, cutMatchCandidates, withCutMatch, arrange, basicReject, makeCandidate, rank, releaseRes, packLangs, judge, worsenedEpisodes,
 };

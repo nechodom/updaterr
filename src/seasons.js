@@ -6,6 +6,9 @@ const MAX_SEASON = 99;
 const DASH = '[-–—~]';
 const SEP = '[\\s._]';
 const WORD_START = '(?<![\\p{L}\\d])'; // \b z ASCII – před "ř"/"Ř" nefunguje
+// Za číslem nejsou kanály zvuku ("5.1"; ".1080p" kanály nejsou) ani počet dílů ("8 dílů")
+const NOT_CHANNELS = '(?![.,]\\d(?!\\d))';
+const NOT_EPISODES = `(?!${SEP}*(?:ep|eps|episodes?|epizod[aey]?|d[ií]l[yůu]?)\\b)`;
 
 const range = (a, b) => {
   a = Number(a);
@@ -16,14 +19,15 @@ const range = (a, b) => {
 
 // Všechny série zmíněné v textu (seřazené, bez S00). Prázdné pole = žádná zmínka.
 function parseSeasons(text) {
-  const t = String(text || '');
+  const t = String(text || '').slice(0, 1000); // název je z indexeru – absurdně dlouhý uříznout
   const out = new Set();
   const add = (list) => list.forEach((n) => n > 0 && n <= MAX_SEASON && out.add(n));
   let m;
 
-  // S01-S04, S01-04, S01-4, (S01 - S04)
-  const reRange = new RegExp(`\\bS(\\d{1,2})\\s*${DASH}\\s*S?(\\d{1,2})\\b(?!\\s*E\\d)`, 'gi');
-  while ((m = reRange.exec(t))) add(range(m[1], m[2]));
+  // S01-S04, S01-04, S01-4, (S01 - S04). Holé číslo za pomlčkou můžou být i kanály zvuku ("S01 - 5.1")
+  // nebo počet dílů ("S01 - 8 dílů") – pak je to jedna série
+  const reRange = new RegExp(`\\bS(\\d{1,2})\\s*${DASH}\\s*(?:S(\\d{1,2})\\b|(\\d{1,2})\\b${NOT_CHANNELS}${NOT_EPISODES})(?!\\s*E\\d)`, 'gi');
+  while ((m = reRange.exec(t))) add(range(m[1], m[2] ?? m[3]));
 
   // S01.S02.S03 / S01 S04 (pomlčku indexer zahodil) / S01.S01 (duplicitní zápis)
   const reSeq = new RegExp(`\\bS\\d{1,2}(?:${SEP}+S\\d{1,2})+\\b(?!E\\d)`, 'gi');
@@ -35,7 +39,7 @@ function parseSeasons(text) {
 
   // Season 1-4, Seasons 1 to 4, Série 1-3, Season.1.4. Čísla musí být celá ("Season 14" není 1–4)
   // a druhé nesmí být kanály zvuku ("Season 1 5.1"). \b nefunguje před "ř" – proto lookbehind s /u.
-  const reWordRange = new RegExp(`${WORD_START}(?:seasons?|series|s[eé]rie|serie|řada|rada|sezóna|sezona)${SEP}*(\\d{1,2})(?!\\d)${SEP}*(?:${DASH}|to|až|az)?${SEP}*(\\d{1,2})\\b(?![.,]\\d)(?!\\s*(?:p|i|bit)\\b)(?!${SEP}*(?:ep|eps|episodes?|epizod[aey]?|d[ií]l[yůu]?)\\b)`, 'giu');
+  const reWordRange = new RegExp(`${WORD_START}(?:seasons?|series|s[eé]rie|serie|řada|rada|sezóna|sezona)${SEP}*(\\d{1,2})(?!\\d)${SEP}*(?:${DASH}|to|až|az)?${SEP}*(\\d{1,2})\\b${NOT_CHANNELS}(?!\\s*(?:p|i|bit)\\b)${NOT_EPISODES}`, 'giu');
   while ((m = reWordRange.exec(t))) add(range(m[1], m[2]));
 
   // 1-4. série, 1.-3. řada, 1. - 4. sezóna

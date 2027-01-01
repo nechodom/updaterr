@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const { t } = require('./i18n');
 
 const env = process.env;
+const updateCheckOff = () => /^(0|false|no|off)$/i.test(env.UPDATE_CHECK || '');
 
 const DEFAULT_SETTINGS = {
   // Jazyky (ISO 639-1, viz languages.js): hledaný dabing a druhý jazyk (obvykle originál). Bez primárního
@@ -53,7 +54,7 @@ const DEFAULT_SETTINGS = {
   notifyDownloads: true,
   notifyUpdates: true,        // nová verze Updaterru i do Telegramu/ntfy (ve zvonku ve webu je vždy)
   // Kontrola nové verze (updates.js): jediný dotaz na vydání projektu na GitHubu, bez údajů o instalaci
-  updateCheck: !/^(0|false|no|off)$/i.test(env.UPDATE_CHECK || ''),
+  updateCheck: !updateCheckOff(),
   // Slučování stop: stáhnout jen chybějící jazyk a přidat ho do stávajícího souboru
   mergeEnabled: true,
   mergeOnly: false,           // jen přidávat zvuk: nikdy nenabízet výměnu celého souboru (kvalitu videa řídí Radarr/Sonarr)
@@ -72,8 +73,8 @@ const DEFAULT_SETTINGS = {
   // filesystému jako svá média, aby zálohy šly hardlinkem a import byl okamžitý rename
   stagingDirRadarr: env.STAGING_DIR_RADARR || '',
   stagingDirSonarr: env.STAGING_DIR_SONARR || '',
-  qbitCategory: 'updaterr',
-  nzbgetCategory: 'updaterr', // kategorie donorů z Usenetu v NZBGetu
+  qbitCategory: env.QBIT_CATEGORY || 'updaterr',
+  nzbgetCategory: env.NZBGET_CATEGORY || 'updaterr', // kategorie donorů z Usenetu v NZBGetu
   // Hlídané položky (nastavují se u filmu/seriálu): kontrola častěji + automatický upgrade
   watchIntervalDays: 2,
   autoWatchNew: 'off',        // off | auto | ask – nově přidané filmy a seriály začnou hlídat samy (watch.js)
@@ -165,7 +166,10 @@ const EMPTY_STATE = () => ({
   log: [],
 });
 
-const ENV_ONLY = { stagingDir: 'STAGING_DIR', stagingDirRadarr: 'STAGING_DIR_RADARR', stagingDirSonarr: 'STAGING_DIR_SONARR' };
+const ENV_ONLY = {
+  stagingDir: 'STAGING_DIR', stagingDirRadarr: 'STAGING_DIR_RADARR', stagingDirSonarr: 'STAGING_DIR_SONARR',
+  qbitCategory: 'QBIT_CATEGORY', nzbgetCategory: 'NZBGET_CATEGORY',
+};
 
 class Store {
   constructor(dir) {
@@ -182,6 +186,9 @@ class Store {
       this.state.settings = { ...DEFAULT_SETTINGS, ...(loaded.settings || {}) };
       // Nastavená proměnná prostředí (STAGING_DIR*) má přednost před uloženou hodnotou
       for (const [k, name] of Object.entries(ENV_ONLY)) if (env[name]) this.state.settings[k] = env[name];
+      // Uložené nastavení jinak výchozí hodnoty z prostředí přebije: UPDATE_CHECK=false platí vždy, jazyk dokud není vybraný
+      if (updateCheckOff()) this.state.settings.updateCheck = false;
+      if (!this.state.settings.language && env.PRIMARY_LANGUAGE) this.state.settings.language = env.PRIMARY_LANGUAGE;
     }
     this.loadNote = note; // server ji pošle i do zvonku: v tuhle chvíli log ještě nikdo neposlouchá
     if (note) this.log('error', note);
@@ -213,13 +220,25 @@ class Store {
   get s() { return this.state; }
   get settings() { return this.state.settings; }
 
-  save() {
-    if (this.timer) return;
+  // Řádek logu (log) čeká déle než běžná změna, ať se kvůli němu celý stav nepřepisuje pořád; dřívější termín vyhrává
+  save(delayMs = 2000) {
+    const at = Date.now() + delayMs;
+    if (this.timer && this.timerAt <= at) return;
+    clearTimeout(this.timer);
+    this.timerAt = at;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.write().catch((e) => console.error(t('store.writeFailed', { error: e.message })));
-    }, 2000);
+      this.write().catch((e) => this.writeFailed(e));
+    }, delayMs);
     this.timer.unref?.();
+  }
+
+  // Do logu a zvonku jen jednou: log sám plánuje další zápis, stejná chyba (složka bez práv, plný disk) by se hlásila dokola
+  writeFailed(e) {
+    const msg = t('store.writeFailed', { error: e.message });
+    if (this.writeError === e.message) { console.error(msg); return; }
+    this.writeError = e.message;
+    this.log('error', msg);
   }
 
   // Asynchronní zápis: event loop nesmí nikdy čekat na disk. Média leží na sdíleném HDD poolu,
@@ -244,6 +263,7 @@ class Store {
         }
         await fs.promises.rename(this.file, this.bak).catch((e) => { if (e.code !== 'ENOENT') throw e; });
         await fs.promises.rename(tmp, this.file);
+        this.writeError = null;
         try {
           const dh = await fs.promises.open(this.dir, 'r');
           try { await dh.sync(); } finally { await dh.close(); }
@@ -300,6 +320,8 @@ class Store {
       if (!Number.isFinite(ts)) s.ignoredGuids[guid] = now; // neznámé datum – počítat od teď
       else if (ts < guidCutoff) { delete s.ignoredGuids[guid]; n++; }
     }
+    // Donor, jehož torrent se jen nestáhl (mrtvý, chyba klienta), není nevhodný navždy – obsah mohl být v pořádku
+    for (const [id, b] of Object.entries(s.badDonors || {})) if (b.code === 'torrent' && b.at < guidCutoff) { delete s.badDonors[id]; n++; }
     this.save();
     return n;
   }
@@ -309,7 +331,7 @@ class Store {
     this.state.log.push(entry);
     if (this.state.log.length > 1000) this.state.log.splice(0, this.state.log.length - 1000);
     console.log(`[${entry.t}] ${level.toUpperCase()} ${msg}`);
-    this.save();
+    this.save(30_000);
     if (this.onLog) try { this.onLog(entry); } catch { /* notifikace nesmí shodit logování */ }
   }
 
@@ -389,4 +411,4 @@ function anyStaging(settings) {
   return Boolean(settings.stagingDir || settings.stagingDirRadarr || settings.stagingDirSonarr);
 }
 
-module.exports = { Store, DEFAULT_SETTINGS, newId, migrate, validateSettings, compactProposal, stagingFor, anyStaging };
+module.exports = { Store, DEFAULT_SETTINGS, newId, migrate, validateSettings, compactProposal, stagingFor, anyStaging, updateCheckOff };

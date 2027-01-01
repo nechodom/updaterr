@@ -14,8 +14,9 @@
 const LANGUAGES = [
   { code: 'en', name: 'English', codes: ['eng'], tokens: ['en', 'eng', 'english', 'anglicky', 'angličtina'] },
   { code: 'cs', name: 'Czech', label: 'CZ', codes: ['cze', 'ces', 'cz'],
-    tokens: ['cz', 'cze', 'ces', 'czech', 'cesky', 'česky', 'cestina', 'čeština', 'cesko', 'czk'],
-    dub: ['dab', 'dabing', 'dabingem', 'dabbing', 'zvuk'], sub: ['tit', 'titl', 'titulky', 'titulkami', 'subtitulky'],
+    tokens: ['cz', 'cze', 'ces', 'czech', 'cesky', 'česky', 'český', 'cestina', 'čeština', 'cesko', 'czk'],
+    // "CZ vložené titulky", "CZ externí titulky": the word between still speaks of subtitles
+    dub: ['dab', 'dabing', 'dabingem', 'dabbing', 'zvuk'], sub: ['tit', 'titl', 'titulky', 'titulkami', 'subtitulky', 'vlozene', 'vložené', 'externi', 'externí'],
     indexers: ['sktorrent', 'trezzor', 'cztorrent', 'czt', 'tracker.cz'], confusable: ['sk'] },
   { code: 'sk', name: 'Slovak', codes: ['slo', 'slk'], tokens: ['sk', 'slo', 'slk', 'svk', 'slovak', 'slovensky', 'slovenský', 'slovencina', 'slovenčina'],
     dub: ['dabing'], sub: ['titulky'], indexers: ['sktorrent'], confusable: ['cs'] },

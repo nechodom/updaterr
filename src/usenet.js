@@ -76,8 +76,10 @@ class UsenetDonors {
     const gb = (s.left / 1024 ** 3).toFixed(1);
     return {
       size: s.size, left: s.left, progress: s.progress, speed: s.speed, seeds: null, eta: s.speed > 0 ? s.left / s.speed : null,
-      waiting: s.state === 'queued' || s.status === 'PP_QUEUED', step: s.step || null, complete: false,
-      text: s.state === 'queued' ? t('merge.nzb.queued', { gb })
+      // (paused by hand is not "without progress" either: the user resumes it, or cancels the job)
+      waiting: s.state === 'queued' || s.status === 'PP_QUEUED' || s.status === 'PAUSED', paused: s.status === 'PAUSED', step: s.step || null, complete: false,
+      text: s.status === 'PAUSED' ? t('merge.nzb.paused', { gb })
+        : s.state === 'queued' ? t('merge.nzb.queued', { gb })
         : s.state === 'post' ? t('merge.nzb.post', { step: s.status.toLowerCase().replace(/_/g, ' ') })
         : t('merge.nzb.progress', { gb, speed: (s.speed / 1024 ** 2).toFixed(1) }),
     };

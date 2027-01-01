@@ -182,3 +182,39 @@ test('mrtvý torrent prvního stažení → další kandidát, nakonec hledání
   assert.ok(!store.s.items['radarr:1'], 'položka uvolněna');
   assert.deepStrictEqual(commands, [{ name: 'MoviesSearch', movieIds: [1] }]);
 });
+
+test('hledané jazyky položky rozhodují i u prvního stažení: „jen EN“ nevezme balík jen s dabingem', () => {
+  const store = storeOf();
+  const item = { key: 'sonarr:7:3', app: 'sonarr', arrId: 7, season: 3, origLang: 'en', missing: true, episodeCount: 8, current: {} };
+  const releases = [
+    rel('cz', 'Show S03 (CZ)[1080p]', { fullSeason: true, seasonNumber: 3 }),
+    rel('en', 'Show.S03.1080p.WEB.H264-GRP', { fullSeason: true, seasonNumber: 3 }),
+    rel('czen', 'Show S03 (CZ/EN)[720p]', { fullSeason: true, seasonNumber: 3, ...q(720) }),
+  ];
+  assert.deepStrictEqual(evaluateFirst(item, releases, { store }).candidates.map((c) => c.guid), ['czen', 'cz', 'en'], 'bez omezení: oba jazyky, pak dabing');
+  store.s.wantLangs = { 'sonarr:7': ['sec'] };
+  assert.deepStrictEqual(evaluateFirst(item, releases, { store }).candidates.map((c) => c.guid), ['en', 'czen', 'cz'], 'EN v lepším obrazu před CZ + EN 720p, jen CZ až nakonec');
+  store.s.wantLangs = { 'sonarr:7': ['pri'] };
+  assert.deepStrictEqual(evaluateFirst(item, releases, { store }).candidates.map((c) => c.guid), ['cz', 'czen', 'en']);
+});
+
+test('načtení knihovny během hledání náhrady za mrtvý torrent chybějící položku nesmaže', async () => {
+  const { syncLibrary } = require('../src/library');
+  const { ctx, store, queue } = setup({ settings: { maxRetries: 2 } });
+  await ctx.firstGrab.tick();
+  const d1 = Object.values(store.s.downloads)[0];
+  queue.push({ id: 20, movieId: 1, downloadId: 'OURS', title: 'x', size: 4e9, sizeleft: 4e9, status: 'failed' });
+  const { get, searchReleases } = ctx.radarr;
+  ctx.radarr.get = async (path) => (path === '/movie' ? [movie(1)] : get(path));
+  let synced = 0;
+  ctx.radarr.searchReleases = async () => { synced++; await syncLibrary(ctx); return searchReleases(); };
+  // o 10 minut později: výsledek prvního hledání už v paměti není, náhrada se hledá doopravdy
+  const real = Date.now;
+  const later = real() + 10 * 60e3;
+  Date.now = () => later;
+  try { await ctx.downloads.tick(); } finally { Date.now = real; }
+  assert.strictEqual(synced, 1, 'knihovna se načetla uprostřed hledání náhrady');
+  assert.ok(store.s.items['radarr:1']?.missing, 'položka bez souboru zůstala');
+  assert.ok(Object.values(store.s.downloads).find((x) => x.retryOf === d1.id), 'náhrada se stáhla');
+  assert.strictEqual(ctx.firstGrab.tracked('radarr:1'), true, 'teď ji drží náhradní stahování');
+});

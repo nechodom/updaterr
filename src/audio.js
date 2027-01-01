@@ -339,7 +339,7 @@ function bestLag(a, b, maxLag) {
     const den = y0 - 2 * y1 + y2;
     if (den) frac = Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / den));
   }
-  return { lag: best - maxLag + frac, peak: scores[best], z: (scores[best] - mean) / sd };
+  return { lag: best - maxLag + frac, z: (scores[best] - mean) / sd };
 }
 
 // Pořadí měřených míst tak, aby i prvních pár pokrylo celý film (0, 7, 4, 2, 5, 1, 3, 6 pro 8 míst)
@@ -382,12 +382,18 @@ function syncVerdict(results, { anchors = results.length, minZ = 7, toleranceMs 
   // Most of the film can fit and the rest still be out of sync: a cut near the end leaves 6 of 8 points in
   // agreement. A clear match somewhere else, or two weaker ones at the same place, is no measuring error.
   // Only far away: a point a little off is let through as before, the check of the result allows 80 ms too
-  const apart = valid.filter((r) => Math.abs(r.offsetMs - median) > toleranceMs * 3);
-  const cut = apart.some((r) => r.z >= CLEAR_Z || apart.some((o) => o !== r && Math.abs(o.offsetMs - r.offsetMs) <= toleranceMs));
+  const off = valid.filter((r) => Math.abs(r.offsetMs - median) > toleranceMs);
+  const apart = off.filter((r) => Math.abs(r.offsetMs - median) > toleranceMs * 3);
+  const clear = off.filter((r) => r.z >= CLEAR_Z);
+  const pair = (list) => list.some((r) => list.some((o) => o !== r && Math.abs(o.offsetMs - r.offsetMs) <= toleranceMs));
+  // Two clear points at the same place are a cut even close by (a few frames missing): no noise agrees with itself
+  const cut = apart.some((r) => r.z >= CLEAR_Z) || pair(apart) || pair(clear);
   if (agree.length < minValid || cut) {
     const spread = sorted[sorted.length - 1] - sorted[0];
-    const drift = valid.length >= 2 && Math.abs(valid[valid.length - 1].offsetMs - valid[0].offsetMs) > toleranceMs * 3 &&
-      valid.every((r, i) => i === 0 || r.offsetMs >= valid[i - 1].offsetMs - toleranceMs) ? I18N.t('sync.verdict.drift') : I18N.t('sync.verdict.otherCut');
+    const rise = valid.length >= 2 ? Math.abs(valid[valid.length - 1].offsetMs - valid[0].offsetMs) : 0;
+    // One jump that makes half of the whole change is a step (a cut), not a speed
+    const drift = rise > toleranceMs * 3 &&
+      valid.every((r, i) => i === 0 || (r.offsetMs >= valid[i - 1].offsetMs - toleranceMs && r.offsetMs - valid[i - 1].offsetMs < rise / 2)) ? I18N.t('sync.verdict.drift') : I18N.t('sync.verdict.otherCut');
     return { ok: false, anchors: results, reason: I18N.t('sync.verdict.varies', { spread, drift }) };
   }
   const offsetMs = Math.round(agree.reduce((s, r) => s + r.offsetMs, 0) / agree.length);
@@ -398,11 +404,15 @@ function syncVerdict(results, { anchors = results.length, minZ = 7, toleranceMs 
  * Smí měření skončit dřív? Ano, když už je výsledek jistý:
  *  - shoduje se nadpoloviční většina všech míst → ať zbylá místa vyjdou jakkoli, medián zůstane ve shodné skupině,
  *  - nebo už ani zbylá místa nemůžou dát potřebný počet platných měření.
+ * Ne, dokud některé místo leží mimo: s dalším stejným by to byl střih (syncVerdict).
  */
 function canStopEarly(results, { anchors, minZ = 7, toleranceMs = 60, minValid = 5 }) {
   const valid = results.filter((r) => r.z >= minZ);
   if (valid.length + (anchors - results.length) < minValid) return true;
-  return minValid * 2 > anchors && tightestCluster(valid.map((r) => r.offsetMs), toleranceMs) >= minValid;
+  const sorted = valid.map((r) => r.offsetMs).sort((x, y) => x - y);
+  if (!(minValid * 2 > anchors && tightestCluster(sorted, toleranceMs) >= minValid)) return false;
+  const away = (r) => Math.abs(r.offsetMs - sorted[Math.floor(sorted.length / 2)]);
+  return !valid.some((r) => away(r) > toleranceMs * 3 || (r.z >= CLEAR_Z && away(r) > toleranceMs));
 }
 
 /**

@@ -9,7 +9,7 @@
 //       → { fail: { reason, … } }  the donor can't be used: blame = the release itself is bad, code = kind of failure,
 //                                  into = already known bad donor, keep = leave the download in the client
 //       → { size, left, progress, speed, seeds, eta, waiting, step, complete, text }
-//                                  waiting = in a queue (not "without progress"), step = changes with progress other than bytes
+//                                  waiting = in a queue or paused by hand (not "without progress"), step = changes with progress other than bytes
 //   files(x)                       videos of a finished download: [{ name, path, size }]
 //   stalled(x, hours, inSet)       text for "no progress"
 const path = require('node:path');
@@ -96,13 +96,14 @@ class TorrentDonors {
     }
     const left = Number(q.amount_left) || 0;
     const progress = Number(q.progress) || 0;
+    const paused = /^(stopped|paused)/i.test(q.state); // by hand: the user starts it again, or cancels the job
     return {
       size: Number(q.size) || 0, left, progress, speed: Number(q.dlspeed) || 0, seeds: Number(q.num_seeds) || 0,
       eta: q.eta > 0 && q.eta < 8640000 ? q.eta : null,
-      waiting: /^queued/i.test(q.state), // fronta qBittorrentu není „bez pokroku“
-      complete: Boolean(x.filesSelected) && (left === 0 || progress >= 1),
-      text: t('merge.progress', { seeds: q.num_seeds, speed: (q.dlspeed / 1024 ** 2).toFixed(1) }),
-      torrent: q,
+      waiting: paused || /^queued/i.test(q.state), paused, // fronta qBittorrentu není „bez pokroku“
+      // moving = out of qBittorrent's folder for unfinished downloads: the files are not at save_path yet
+      complete: Boolean(x.filesSelected) && (left === 0 || progress >= 1) && !/^(moving|checking)/i.test(q.state),
+      text: paused ? t('merge.paused') : t('merge.progress', { seeds: q.num_seeds, speed: (q.dlspeed / 1024 ** 2).toFixed(1) }),
     };
   }
 

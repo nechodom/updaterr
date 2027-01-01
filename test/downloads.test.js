@@ -108,6 +108,52 @@ test('náhradní pokus po selhání sám nestáhne to, co vždy schvaluje člov�
   assert.strictEqual(retryNeedsApproval({ kind: 'upgrade', worsens: 2 }, {}), true);
   assert.strictEqual(retryNeedsApproval({ kind: 'cutmatch', otherEdition: true }, { kind: 'cutmatch', otherEdition: true }), false, 'člověk už to schválil');
   assert.strictEqual(retryNeedsApproval(undefined, {}), false);
+  // Sadu epizod ani horší rozlišení automat sám nestahuje (watch.js autoAllowed) – náhradní pokus taky ne
+  assert.strictEqual(retryNeedsApproval({ kind: 'language', set: true }, { kind: 'language' }), true, 'sada epizod místo balíku');
+  assert.strictEqual(retryNeedsApproval({ kind: 'language', lowerRes: true }, { kind: 'language' }), true, 'horší rozlišení');
+  assert.strictEqual(retryNeedsApproval({ kind: 'language', set: true, lowerRes: true }, { kind: 'language', set: true, lowerRes: true }), false, 'člověk už to schválil');
+});
+
+test('vynucený import: dočasná chyba Radarru se zkusí znovu za pár minut, ne až za 6 h', async () => {
+  const { dl, d, rec } = setup();
+  const MIN = 60e3;
+  const blocked = () => rec({ size: 10 * GB, sizeleft: 0, trackedDownloadState: 'importBlocked', trackedDownloadStatus: 'warning' });
+  let calls = 0;
+  let down = true;
+  dl.ctx.radarr.manualImportList = async () => {
+    calls++;
+    if (down) throw Object.assign(new Error('radarr GET /manualimport → HTTP 503'), { status: 503 });
+    return [{ path: '/dl/Film.2020.CZ.1080p.mkv', movie: { id: 7 }, quality: { quality: { name: 'WEBDL-1080p' } }, languages: [], rejections: [{ reason: 'Not an upgrade for existing movie file' }] }];
+  };
+  dl.ctx.radarr.command = async () => ({ id: 5 });
+  await at(0, () => dl.check(d, blocked()));
+  await assert.rejects(at(3 * MIN, () => dl.check(d, blocked())), /503/);
+  assert.strictEqual(calls, 1);
+  assert.strictEqual(d.parts[0].forceImportAt, undefined, 'nepovedený pokus se nepočítá jako vynucený import');
+  await at(4 * MIN, () => dl.check(d, blocked()));
+  assert.strictEqual(calls, 1, 'hned v dalším kole se Radarr znovu nezatěžuje');
+  down = false;
+  await at(14 * MIN, () => dl.check(d, blocked()));
+  assert.strictEqual(calls, 2, 'po pár minutách se zkusí znovu');
+  assert.strictEqual(d.parts[0].forceImportCmd, 5);
+  assert.strictEqual(d.parts[0].forceImportAt, 14 * MIN);
+});
+
+test('vynucený import, který pořád selhává chybou Radarru: po 15 min upozornění, zkouší se dál', async () => {
+  const { dl, d, rec } = setup();
+  const MIN = 60e3;
+  const blocked = () => rec({ size: 10 * GB, sizeleft: 0, trackedDownloadState: 'importBlocked', trackedDownloadStatus: 'warning' });
+  const notified = [];
+  let calls = 0;
+  dl.ctx.notify.download = async (x, what) => { notified.push(what); };
+  dl.ctx.radarr.manualImportList = async () => { calls++; throw new Error('fetch failed'); };
+  await at(0, () => dl.check(d, blocked()));
+  for (const m of [3, 13.5]) await assert.rejects(at(m * MIN, () => dl.check(d, blocked())), /fetch failed/);
+  await at(16 * MIN, () => dl.check(d, blocked()));
+  assert.strictEqual(d.state, 'blocked');
+  assert.deepStrictEqual(notified, ['blocked']);
+  await assert.rejects(at(24 * MIN, () => dl.check(d, blocked())), /fetch failed/);
+  assert.strictEqual(calls, 3);
 });
 
 test('výpadek qBittorrentu přes 30 min neoznačí stahování za ztracené – nejdřív se ptá qBittorrentu', async () => {

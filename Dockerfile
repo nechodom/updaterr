@@ -74,6 +74,8 @@ COPY package.json ./
 COPY src ./src
 COPY public ./public
 COPY public-classic ./public-classic
+# Svazek bez připojené složky hostitele přebírá vlastníka odsud: bez toho by patřil rootu a stav by nešel uložit
+RUN mkdir /data && chown node:node /data
 VOLUME /data
 EXPOSE 8080
 USER node

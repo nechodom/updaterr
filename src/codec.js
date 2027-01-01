@@ -40,4 +40,4 @@ const normWantCodec = (v) => (Object.hasOwn(WANT_CODECS, v) ? v : null);
 const wantRank = (want) => WANT_CODECS[want] ?? null;
 const wantCodecLabel = (want) => (want === 'av1' ? NAMES[3] : want === 'hevc' ? I18N.t('codec.want.hevc') : I18N.t('codec.want.none'));
 
-module.exports = { NAMES, rankOfCodec, nameOf, codecOfTitle, WANT_CODECS, normWantCodec, wantRank, wantCodecLabel };
+module.exports = { rankOfCodec, nameOf, codecOfTitle, normWantCodec, wantRank, wantCodecLabel };

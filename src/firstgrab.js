@@ -127,20 +127,22 @@ function mergeDonors(item, releases, ctx) {
 //  pak jistota jazyka – jen tam, kde release něco slibuje (dabing): u čistého originálu „English“ v názvu nic
 //  nepřidává, a release bez jazyka v názvu nesmí prohrát s „Hindi + English“ v nižším rozlišení;
 //  pak balík pokrývající víc sérií, rozlišení, bez cizích dabingů, seedy.
-function rankFirst(out, item) {
+//   want – hledané jazyky položky (W.wantOf): „jen EN“ nesmí prohrát s releasem, který má jen dabing
+function rankFirst(out, item, want = null) {
   const dedup = new Map();
   for (const c of out) {
     const k = c.title.toLowerCase().replace(/[^a-z0-9]+/g, '') + ':' + Math.round(c.size / 50e6);
     const prev = dedup.get(k);
     if (!prev || (c.seeders || 0) > (prev.seeders || 0)) dedup.set(k, c);
   }
-  const goal = (c) => (c.tier >= 3 ? 2 : c.plan ? 1 : 0);
+  const sc = (c) => L.wantScore(c.tier, want, item.origLang);
+  const goal = (c) => (sc(c) >= 3 ? 2 : c.plan ? 1 : 0);
   const conf = (c) => (!c.pri && item.origLang === L.secondary() ? CONF_RANK.sure : CONF_RANK[c.confidence]);
   const seeds = (c) => Math.floor(Math.log2((c.seeders ?? 64) + 1));
   return [...dedup.values()].sort((a, b) =>
     goal(b) - goal(a) ||
     (a.plan && b.plan ? b.res - a.res : 0) ||
-    b.tier - a.tier ||
+    sc(b) - sc(a) ||
     conf(b) - conf(a) ||
     (b.targetSeasons?.length || 1) - (a.targetSeasons?.length || 1) ||
     b.res - a.res ||
@@ -233,7 +235,7 @@ function evaluateFirst(item, releases, ctx, { siblings } = {}) {
     });
     out.push(c);
   }
-  return { candidates: rankFirst(out, item), stats };
+  return { candidates: rankFirst(out, item, want), stats };
 }
 
 // Záznam fronty Radarru/Sonarru patří k položce (u seriálu k některé ze sérií)
@@ -252,6 +254,7 @@ class FirstGrab {
     this.current = null;
     this.pokeTimer = null;
     this.pollErrors = {};
+    this.holding = new Set(); // klíče, pro které downloads.js zrovna hledá náhradu za selhané stažení
   }
 
   get fg() {
@@ -274,7 +277,7 @@ class FirstGrab {
 
   // Chybějící položky, které modul drží (fronta, hledání, stahování) – načtení knihovny je nesmaže
   tracked(key) {
-    return this.current === key || this.fg.queue.some((j) => j.key === key) || this.ctx.busyKeys().has(key);
+    return this.current === key || this.holding.has(key) || this.fg.queue.some((j) => j.key === key) || this.ctx.busyKeys().has(key);
   }
 
   summary() {

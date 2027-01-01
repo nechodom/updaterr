@@ -92,11 +92,16 @@ titles you watch.
 ```bash
 git clone https://github.com/nechodom/updaterr.git && cd updaterr
 cp .env.example .env              # addresses, API keys and paths
+mkdir -p data                     # settings and state; created by you so that the container can write to it
 docker compose up -d --build
 ```
 
 Open `http://<server>:5290` (`UPDATERR_PORT`) and choose your dub language in **Settings → Languages**, or set
 `PRIMARY_LANGUAGE` / `SECOND_LANGUAGE` in `.env`. The library isn't scanned until a dub language is chosen.
+
+The container runs as user `1000:1000` (`PUID` / `PGID` in `.env`) and `data/` must be writable for it. Without
+`mkdir` Docker creates the folder as root and nothing gets saved; Updaterr then says so in the bell and in the log.
+Before you leave it running, read [Security](#security): out of the box there is no password.
 
 **Updating:** `git pull && docker compose up -d --build` in the same folder. Settings and data live in `data/` and
 are kept. Updaterr shows in its header when a newer version is out, with the list of changes.
@@ -123,7 +128,8 @@ and `STAGING_DIR` is only the fallback.
 Run a second instance next to the real one, for example to try a new version against your real library:
 
 ```bash
-mkdir -p data-preview && cp data/state.json data-preview/     # optional: start from your current data
+mkdir -p data-preview                                         # the preview's own data folder
+cp data/state.json data-preview/                              # optional: start from your current data
 docker compose -p updaterr-preview -f docker-compose.preview.yaml up -d --build
 # → http://<server>:5291  (PREVIEW_PORT)
 docker compose -p updaterr-preview -f docker-compose.preview.yaml down
@@ -142,6 +148,24 @@ Node.js 22+ with no npm dependencies. Merging, sync checks and speech detection 
 ```bash
 RADARR_URL=http://localhost:7878 RADARR_API_KEY=… PRIMARY_LANGUAGE=de PORT=5290 npm start
 ```
+
+## Security
+
+Updaterr starts downloads, replaces files in your library and deletes backups. Out of the box anyone who reaches its
+port can do the same.
+
+- **Set `AUTH_PASSWORD`** in `.env` (any user name). Every page and every API call then needs it. Ten wrong passwords
+  in a minute from one address block that address for a minute, and the log notes the attempt.
+- **The password also protects you from web pages.** Without it, a page opened in a browser on your network can
+  reach Updaterr through a DNS trick ("DNS rebinding"), even though the port is not on the internet. With a password
+  such a page gets nothing but a login prompt.
+- **Set `WEBHOOK_TOKEN`** too. The webhook address works without the password (Radarr and Sonarr call it), so without
+  a token anyone who reaches the port can trigger a library reload and searches. Then use `…/api/webhook/radarr?token=…`.
+- **Keep the port off the internet.** Don't forward it on your router. The password travels unencrypted over plain
+  HTTP, so from outside use a VPN or a reverse proxy with HTTPS. `UPDATERR_BIND=127.0.0.1` limits the port to the
+  server itself. Behind a reverse proxy all visitors share one address, and so does the wrong-password limit.
+
+`/api/health` (the container health check) answers without a password and says only `{"ok":true}`.
 
 ## How it works
 
@@ -202,7 +226,7 @@ driver and compares a test transcription with the CPU.
 When you have, say, a movie with English only and a German release exists, Updaterr offers **"Add DE audio"**
 next to replacing the whole file. The video and the other tracks stay from your current file.
 
-1. It downloads the "donor" release **directly into qBittorrent** (category `updaterr`, outside Radarr), and only
+1. It downloads the "donor" release **directly into qBittorrent** (category `updaterr` or `QBIT_CATEGORY`, outside Radarr), and only
    the needed video from the torrent (for series, only the missing episodes). The video is downloaded
    **sequentially**. When no full-season donor exists for a series, a set of per-episode torrents is used.
    Usenet releases are donors too when NZBGet is set up (see below).
@@ -247,7 +271,7 @@ qBittorrent only Usenet donors are offered.
   can't be found any more, so Updaterr doesn't start one and says why.
 - **Choosing:** Usenet releases have no seeders, so the seeder limits don't apply. A Usenet donor ranks like a torrent
   with about 64 seeders; between equals the smaller one wins. The age is shown instead of seeders.
-- **Download:** the `.nzb` goes to NZBGet's category `updaterr` (setting `nzbgetCategory`), never through
+- **Download:** the `.nzb` goes to NZBGet's category `updaterr` (another one: `NZBGET_CATEGORY` in `.env`), never through
   Radarr/Sonarr. It is used only after NZBGet has repaired and unpacked it. A failed repair, missing articles, a password
   or no progress for `stallHours` mark the donor as unsuitable and the next one is tried. A full disk or an unreachable
   NZBGet doesn't.
@@ -455,7 +479,8 @@ changes. Clicking it opens **What's new**: the release notes of the new version,
 ones, plus the command to update. After you update, the bell tells you once what changed.
 
 The request carries nothing about your library or settings. Turn it off in Settings → Notifications → *Check for new
-versions* or with `UPDATE_CHECK=false`; Updaterr then never contacts GitHub. Updating itself is always up to you:
+versions* or with `UPDATE_CHECK=false` (the variable keeps it off whatever the setting says); Updaterr then never
+contacts GitHub. Updating itself is always up to you:
 `git pull && docker compose up -d --build`.
 </details>
 

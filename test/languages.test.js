@@ -191,3 +191,115 @@ test('originál jako druhý jazyk: release, který originál výslovně uvádí,
     L.configure({ primary: 'cs', secondary: 'en' });
   }
 });
+
+const heard = (title, opts = {}) => { const r = L.evaluateRelease(title, { origLang: 'en', ...opts }); return [r.pri, r.sec, r.confidence]; };
+
+test('Czech subtitle word forms are subtitles, "český dabing" is a dub', () => {
+  for (const t of ['Film (2020) 1080p EN + CZ titule', 'Film (2020)(EN)[1080p] bez CZ titulků', 'Film (2020) 1080p EN, CZ titulkama',
+    'Film 2020 1080p EN zvuk CZ podtitulky', 'Film 2020 1080p CZ vlozene titulky', 'Film 2020 1080p CZ titulek', 'Film 2020 1080p CZ titulku',
+    'Film 2020 1080p CZ subt']) assert.deepStrictEqual(heard(t).slice(0, 2), [false, true], t);
+  assert.deepStrictEqual(heard('Film 2020 1080p český dabing'), [true, false, 'sure']);
+  // audio words stay audio
+  assert.deepStrictEqual(heard('Film 2020 1080p CZ dabing, EN titulky'), [true, false, 'sure']);
+  assert.deepStrictEqual(heard('Film 2020 1080p CZ DTS, EN subtitles'), [true, false, 'sure']);
+  assert.deepStrictEqual(heard('Film 2020 1080p CZ Subtle Edition'), [true, false, 'sure'], '"subtle" is no subtitle word');
+});
+
+test('a title that ends in a language word is not a release in that language', () => {
+  for (const t of ['Johnny English (2003)(CZ)[1080p]', 'Johnny.English.2003.1080p.BluRay.x264.CZ-GRP', 'The.English.S01.1080p.AMZN.WEB-DL.CZ.H.264-GRP',
+    'Broken English (2007)(CZ)[1080p]']) assert.deepStrictEqual(heard(t), [true, false, 'sure'], t);
+  for (const t of ['The.Chi.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP', 'Greek.S01.1080p.WEB-DL.AAC2.0.H.264-GRP', 'Get.Him.to.the.Greek.2010.1080p.BluRay.x264-GRP',
+    'The.Good.German.2006.1080p.BluRay.x264-GRP', 'Dutch.1991.1080p.BluRay.x264-GRP', 'Dutch (1991)[1080p]']) assert.deepStrictEqual(heard(t), [false, true, 'likely'], t);
+  // still a language: a code in capitals, a word alone in brackets
+  for (const t of ['Avatar CZ 2009 1080p', '[CZ] Avatar (2009) 1080p', 'CZ - Avatar (2009) 1080p', 'Avatar (Czech)(2009)[1080p]', 'Avatar (cz)(2009)[1080p]',
+    'Avatar CZ/EN 2009 1080p']) assert.strictEqual(heard(t)[0], true, t);
+});
+
+test('"Multi Subs" is no audio flag; a local tracker is guessed only when the name leaves the languages open', () => {
+  for (const t of ['Film.2020.1080p.BluRay.CZ.Multi.Subs.x264-GRP', 'Film.2020.1080p.BluRay.x264.CZ.Multi-Subs-GRP',
+    'Film (2020) 1080p CZ dabing, multi titulky']) assert.deepStrictEqual(heard(t), [true, false, 'sure'], t);
+  const local = { localIndexer: true };
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.x264.Multi.Subs-GRP', local), [false, true, 'likely']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.x264.Dual.Subs-GRP', local), [false, true, 'likely']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.DUAL.HIN.ENG.x264-GRP', local), [false, true, 'sure'], 'both languages of DUAL are named');
+  assert.deepStrictEqual(heard('Film 2020 1080p MULTI (EN/DE/FR)', local), [false, true, 'sure']);
+  // nothing or one language named: the guess stays
+  assert.deepStrictEqual(heard('Film.2020.MULTi.1080p.BluRay.x264-GRP', local), [true, true, 'guess']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.MULTI.EN.x264-GRP', local), [true, true, 'guess']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.WEB-DL.DUAL.Audio.x264-GRP', local), [true, true, 'guess']);
+});
+
+test('the title of an episode behind S01E04 is not a list of languages', () => {
+  const langs = (title, origLang = 'en') => L.evaluateRelease(title, { origLang }).langs.join();
+  assert.strictEqual(langs('Show.S01E04.The.Czech.Connection.1080p.WEB.H264-GRP'), '');
+  assert.strictEqual(langs('Show.S02E05.Empty.Spaces.1080p.WEB.H264-GRP'), '');
+  assert.strictEqual(langs('Show.S01E04.Perdidos.En.El.Tiempo.1080p.WEB.H264-GRP', 'es'), '');
+  assert.strictEqual(langs('Show.S01E04.CZ.EN.1080p.WEB.H264-GRP'), 'cs,en');
+  assert.strictEqual(langs('Show.S01E04.CZECH.1080p.WEB.H264-GRP'), 'cs');
+  assert.strictEqual(langs('Show.S01E04.1080p.WEB.CZ-GRP'), 'cs');
+  assert.strictEqual(langs('Show.S01E04.Nazev.Dilu.CZ.dabing.1080p.WEB'), 'cs', 'a dub word says it');
+  assert.strictEqual(langs('Mr.Robot S01E01 (2015)(CZ/EN)[1080p]'), 'cs,en');
+  assert.strictEqual(langs('Show.S01E04.CZ.EN.x264-GRP'), 'cs,en', 'nothing ends the title of the episode: as before');
+});
+
+test('letter case in the title and in the title of an episode: capitals are a tag, other words belong to the title', () => {
+  const langs = (title, origLang = 'en') => L.evaluateRelease(title, { origLang }).langs.join();
+  // tags in capitals count, whatever follows them; glued codes in capitals are split
+  assert.strictEqual(langs('Show.S01E04.CZ.AMZN.WEB-DL.1080p.H.264-GRP'), 'cs');
+  assert.strictEqual(langs('Show.S01E04.CZSK.1080p.WEB.H264-GRP'), 'cs,sk');
+  assert.strictEqual(langs('Film CZSK 2020 1080p'), 'cs,sk');
+  assert.strictEqual(langs('Film.CZECH.1080p.WEB.x264-GRP'), 'cs');
+  assert.strictEqual(langs('Show.S01E04.CZECH.1080p.WEB.H264-GRP'), 'cs');
+  assert.strictEqual(langs('Show.S01E04.iTALiAN.AMZN.WEB-DL.1080p'), 'it', 'the lower-case "i" of scene names is still capitals');
+  // words of a title are not
+  assert.strictEqual(langs('Johnny English (2003)(CZ)[1080p]'), 'cs');
+  assert.strictEqual(langs('The.English.S01.1080p.AMZN.WEB-DL.CZ.H.264-GRP'), 'cs');
+  for (const t of ['The.Good.German.2006.1080p.BluRay.x264-GRP', 'The.Chi.S01.1080p.AMZN.WEB-DL.DDP5.1.H.264-GRP', 'Show.S02E05.Empty.Spaces.1080p.WEB.H264-GRP',
+    'Show.S01E04.The.Czech.Connection.1080p.WEB.H264-GRP', 'Film.Czsk.2020.1080p', 'Show.S01E04.Czech.Amzn.Web-Dl.1080p']) assert.strictEqual(langs(t), '', t);
+  assert.strictEqual(langs('Show.S01E04.Perdidos.En.El.Tiempo.1080p.WEB.H264-GRP', 'es'), '');
+  // a capital word in the middle of a title is still the title
+  assert.strictEqual(langs('En.man.som.heter.Ove.2015.1080p.BluRay.x264', 'other'), '');
+  assert.strictEqual(langs('The.ENGLISH.Patient.1996.1080p.BluRay'), '');
+  // unchanged
+  assert.strictEqual(langs('Avatar CZ 2009 1080p'), 'cs');
+  assert.strictEqual(langs('[CZ] Avatar (2009)'), 'cs');
+  assert.strictEqual(langs('Film.2020.1080p.BluRay.CZ.EN-GRP'), 'cs,en');
+  assert.strictEqual(langs('Show.S01E04.1080p.WEB.CZ-GRP'), 'cs');
+  assert.strictEqual(langs('film 2020 czsk 1080p'), 'cs,sk', 'behind the title nothing changes');
+});
+
+test('a name with no capital letter says nothing by its letter case: codes in it count as they always did', () => {
+  const langs = (title) => L.evaluateRelease(title, { origLang: 'en' }).langs.join();
+  assert.strictEqual(langs('film.cz.2020.1080p'), 'cs');
+  assert.strictEqual(langs('film czsk 2020 1080p'), 'cs,sk');
+  assert.strictEqual(langs('show s01e04 cz amzn web-dl 1080p'), 'cs');
+  assert.strictEqual(langs('show.s01e04.czsk.1080p.web'), 'cs,sk');
+  assert.strictEqual(langs('en.man.som.heter.ove.2015.1080p.bluray.x264'), '', 'a code in the middle of the title never counted');
+  // one capital anywhere and the case rule holds
+  assert.strictEqual(langs('Film.cz.2020.1080p'), '');
+  assert.strictEqual(langs('Show.S01E04.Cz.Amzn.Web-Dl.1080p'), '');
+  assert.strictEqual(langs('Johnny English (2003)(CZ)[1080p]'), 'cs');
+});
+
+test('a name of absurd length (an indexer can send anything) is cut, not parsed for seconds', () => {
+  const long = `Film 2020 1080p CZ ${'cz '.repeat(50000)}`;
+  const p = L.parseReleaseTitle(long);
+  assert.ok(p.tokens.length < 1100, String(p.tokens.length));
+  assert.ok(p.audio.has('cs'));
+  assert.deepStrictEqual(require('../src/seasons').parseSeasons(`Show S01-S02 ${'.'.repeat(100000)} S09`), [1, 2]);
+});
+
+test('"CZ EN titulky CZ EN": the list before the subtitles is the audio', () => {
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.x264.AC3.CZ.EN.titulky.CZ.EN'), [true, true, 'sure']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.CZ.EN.Subs.CZ.EN'), [true, true, 'sure']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.CZ.EN.Subs.CZ'), [true, true, 'sure']);
+  // one list only, or other languages behind the word: subtitles as before
+  assert.strictEqual(heard('Duna.2021.1080p.BluRay.titulky.CZ.EN')[0], false);
+  assert.strictEqual(heard('Film 2020 1080p CZ titulky EN 5.1')[0], false);
+  assert.strictEqual(heard('Film 2020 1080p CZ titulky CZ forced')[0], false);
+  // "titulky CZ dabing EN": the dub word belongs to the language behind it
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.titulky.CZ.dabing.EN-GRP'), [false, true, 'sure']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.BluRay.x264.Sub.CZ.EN.Audio.EN-GRP'), [false, true, 'sure']);
+  assert.deepStrictEqual(heard('Film 2020 1080p titulky CZ, dabing CZ'), [true, false, 'sure']);
+  assert.deepStrictEqual(heard('Film.2020.1080p.CZ.dabing.EN.titulky'), [true, false, 'sure']);
+});

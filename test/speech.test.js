@@ -24,6 +24,16 @@ test('vote – úseky bez řeči se nepočítají', () => {
   assert.strictEqual(v.samples, 3);
 });
 
+test('vote + reconcile – dva shodné, ale nejisté odhady nejsou jistý poslech', () => {
+  // Whisper sám dává angličtině 20–25 %: shoda úseků z toho jistotu nedělá
+  const low = vote([{ lang: 'en', p: 0.2, speechSec: 10 }, { lang: 'en', p: 0.25, speechSec: 8 }]);
+  assert.ok(low.p < 0.5, `průměrná pravděpodobnost ${low.p}`);
+  assert.deepStrictEqual(reconcile('cs', low, 'en'), { lang: 'cs', corrected: false });
+  const clear = vote([{ lang: 'en', p: 0.9, speechSec: 10 }, { lang: 'en', p: 0.8, speechSec: 8 }]);
+  assert.strictEqual(clear.p, 0.85);
+  assert.deepStrictEqual(reconcile('cs', clear, 'en'), { lang: 'en', corrected: true });
+});
+
 test('reconcile – kdy věřit poslechu', () => {
   const sure = (lang) => ({ lang, confidence: 0.9, agree: 3, samples: 4 });
   // YouTube webm: česká stopa označená jako eng

@@ -96,6 +96,12 @@ async function verify(ctx, item, { reason = I18N.t('langcheck.reason.verify') } 
   const files = await filesFor(ctx, item);
   if (!files.length) return { changed: false };
   const label = labelOf(item);
+  // Radarr/Sonarr už má jiný soubor, než zná knihovna: výsledek by se zahodil (kontrola níž), tak ani neposlouchat
+  const known = new Set((item.current?.fileIds || []).map(String));
+  if (!files.every((f) => known.has(String(f.id)))) {
+    store.log('info', I18N.t('langcheck.fileUnknown', { label, reason }));
+    return { changed: false };
+  }
   const t0 = Date.now();
   const results = [];
   for (const f of files) results.push(await checkFile(f, item.origLang, speechOpts(store.settings)));
@@ -169,6 +175,7 @@ function prune(ctx, p, item, { note } = {}) {
 
 // Prázdná fronta hromadného poslechu (Knihovna → Poslechnout vše)
 const EMPTY_QUEUE = () => ({ items: [], total: 0, corrected: 0, failed: 0, startedAt: null });
+const SKIP_MS = 3600e3; // stejně jako u měření synchronizace: počkat na načtení knihovny
 
 // Na pozadí: ověřit položky čekajících návrhů, které vznikly bez ověření, a pak frontu hromadného poslechu
 class LangChecker {
@@ -177,6 +184,7 @@ class LangChecker {
     this.running = false;
     this.current = null;
     this.verify = verify;
+    this.skipUntil = new Map(); // key → do kdy položku čekajícího návrhu nezkoušet (ověření nic nezapsalo)
     if (!ctx.store.s.langQueue?.items) ctx.store.s.langQueue = EMPTY_QUEUE();
   }
 
@@ -228,7 +236,7 @@ class LangChecker {
     if (this.running || this.current || searcher.busy || !S.available() || this.retryAt > Date.now()) return;
     const p = store.settings.verifySpeech && Object.values(store.s.proposals).find((x) => x.status === 'pending' && !x.groupKey
       && store.s.items[x.itemKey] && needsCheck(this.ctx, store.s.items[x.itemKey])
-      && !this.ctx.busyKeys().has(x.itemKey));
+      && !(this.skipUntil.get(x.itemKey) > Date.now()) && !this.ctx.busyKeys().has(x.itemKey));
     if (p) return this.check(store.s.items[p.itemKey], I18N.t('langcheck.reason.pending'));
     const had = this.queue.items.length;
     const e = this.nextQueued();
@@ -247,6 +255,9 @@ class LangChecker {
     this.current = item.key;
     try {
       const r = await this.verify(this.ctx, item, { reason });
+      // Nic se nezapsalo (knihovna nezná soubor, žádný soubor): jinak by se to zkoušelo každých 20 s a fronta by stála
+      if (r.langCheck) this.skipUntil.delete(item.key);
+      else this.skipUntil.set(item.key, Date.now() + SKIP_MS);
       const fresh = store.s.items[item.key] || item;
       if (r.changed) {
         for (const p of Object.values(store.s.proposals)) {
@@ -288,4 +299,4 @@ class LangChecker {
   }
 }
 
-module.exports = { speechOpts, checkFile, needsCheck, unverified, applyLangCheck, heardTier, verify, prune, LangChecker, sameIds };
+module.exports = { speechOpts, checkFile, needsCheck, unverified, applyLangCheck, verify, prune, LangChecker, sameIds };

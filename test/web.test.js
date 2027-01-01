@@ -3,7 +3,7 @@ const assert = require('node:assert');
 require('../src/i18n').setLocale('cs'); // testy ověřují české texty
 const fs = require('node:fs');
 const path = require('node:path');
-const { fold, textCompare, compareValues, copyText } = require('../public/lib');
+const { fold, textCompare, compareValues, copyText, calendarDays, labelCut } = require('../public/lib');
 
 const pub = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
 
@@ -48,6 +48,56 @@ test('kopírování: bez navigator.clipboard (web po http) se použije textarea'
   assert.strictEqual(got, 'y');
   assert.strictEqual(doc3.added, 0);
   assert.strictEqual(await copyText('z', { nav: {}, doc: fakeDoc({ copyOk: false }) }), false);
+  // Otevřený modální dialog („Co je nového“): zbytek stránky je netečný, textarea musí do dialogu
+  const doc4 = fakeDoc();
+  let inDialog = 0;
+  doc4.querySelector = (sel) => (sel === 'dialog[open]' ? { appendChild: () => { inDialog++; } } : null);
+  assert.strictEqual(await copyText('git pull', { nav: {}, doc: doc4 }), true);
+  assert.deepStrictEqual([inDialog, doc4.added], [1, 0], 'textarea je v dialogu, ne v body');
+  // Původní vzhled má stejnou funkci
+  const doc5 = fakeDoc();
+  doc5.querySelector = () => null;
+  assert.strictEqual(await require('../public-classic/lib').copyText('x', { nav: {}, doc: doc5 }), true);
+  assert.strictEqual(doc5.added, 1, 'bez dialogu do body');
+});
+
+test('Zálohy: „dnes / zítra / za N dní“ se počítá podle kalendářních dní, ne po 24 hodinách', () => {
+  const now = new Date(2027, 0, 1, 9, 0).getTime();
+  const at = (...a) => new Date(...a).getTime();
+  for (const days of [calendarDays, require('../public-classic/lib').calendarDays]) {
+    assert.strictEqual(days(at(2027, 0, 1, 23, 0), now), 0, 'dnes večer není zítra');
+    assert.strictEqual(days(at(2027, 0, 2, 0, 30), now), 1);
+    assert.strictEqual(days(at(2027, 0, 2, 16, 0), now), 1, 'za 31 hodin je pořád zítra');
+    assert.strictEqual(days(at(2027, 0, 3, 8, 0), now), 2);
+    assert.strictEqual(days(at(2026, 11, 31, 22, 0), now), -1);
+    // přes změnu času má den 23 nebo 25 hodin
+    assert.strictEqual(days(at(2027, 2, 29, 12, 0), at(2027, 2, 27, 12, 0)), 2);
+  }
+});
+
+test('Log: název položky s dvojtečkou se pozná celý', () => {
+  const labels = new Set(['Avatar: The Way of Water (2022)', 'Heat (1995)', 'Avatar']);
+  const cut = (msg) => { const i = labelCut(msg, (s) => labels.has(s)); return i > 0 ? msg.slice(0, i) : null; };
+  assert.strictEqual(cut('Heat (1995): nic lepšího'), 'Heat (1995)');
+  assert.strictEqual(cut('Avatar: The Way of Water (2022): návrh – nejlepší CZ + EN'), 'Avatar', 'první známý název zleva');
+  labels.delete('Avatar');
+  assert.strictEqual(cut('Avatar: The Way of Water (2022): návrh – nejlepší CZ + EN'), 'Avatar: The Way of Water (2022)');
+  assert.strictEqual(cut('Dune: Part Two (2024): nic lepšího'), null, 'neznámá položka');
+  assert.strictEqual(cut('Knihovna synchronizována'), null);
+  assert.strictEqual(cut(': zpráva bez názvu'), null);
+});
+
+test('web: opravy platí v obou vzhledech', () => {
+  for (const d of ['public', 'public-classic']) {
+    const app = fs.readFileSync(path.join(__dirname, '..', d, 'app.js'), 'utf8');
+    assert.ok(app.includes('aboutSection()'), `${d}: sekce Informace`);
+    assert.ok(app.includes('(s.groups || []).map('), `${d}: sekce bez polí`);
+    assert.match(app, /S\.ov\?\.version\]\)\) renderSettings\(\)/, `${d}: nová verze serveru překreslí Nastavení`);
+    assert.match(app, /fold\(l\.msg\)\.includes\(q\)/, `${d}: filtr logu bez diakritiky`);
+    assert.match(app, /S\.drawer && !\$\('dialog\[open\]'\)\) closeDrawer\(\)/, `${d}: Esc v dialogu nezavírá detail`);
+    assert.ok(!/\.innerHTML !== /.test(app), `${d}: porovnání s innerHTML nikdy nesedí (prohlížeč HTML přepíše) – setHtml`);
+    assert.match(app, /sent\.startsWith\('https:\/\/github\.com\/'\)/, `${d}: adresa repozitáře jen z GitHubu`);
+  }
 });
 
 test('web: záložky mají jméno i bez textu, přepínače se na mobilu zalamují, notifikace otevře návrh s filtrem Vše', () => {

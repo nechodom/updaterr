@@ -505,7 +505,7 @@
   "settings.about.title": "Informace",
   "settings.about.lead": "Verze Updaterru a odkazy na projekt: zdrojový kód, dokumentace, hlášení chyb a vydání.",
   "settings.about.version.label": "Updaterr {version}",
-  "settings.about.version.help": "Nainstalovaná verze. Aktualizaci spouštíš sám: git pull && docker compose up -d --build.",
+  "settings.about.version.help": "Nainstalovaná verze. Aktualizace (git pull && docker compose up -d --build) je na tobě.",
   "settings.about.repo.label": "Zdrojový kód",
   "settings.about.repo.help": "Repozitář projektu na GitHubu. Licence MIT.",
   "settings.about.docs.label": "Dokumentace",

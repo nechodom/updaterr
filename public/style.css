@@ -225,7 +225,6 @@ main { max-width: 1320px; margin: 0 auto; padding: 26px 24px 80px; outline: none
    ========================================================================== */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card + .card { margin-top: 14px; }
-.card-pad { padding: 18px 20px; }
 
 /* --- Návrh ------------------------------------------------------------- */
 .proposal { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 18px; padding: 18px 20px; }
@@ -291,8 +290,6 @@ details.history[open] > summary .ic { transform: rotate(90deg); }
 .stat .l i { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 .stat .bar { position: absolute; left: 0; bottom: 0; height: 3px; }
 .stat.warn .l, .stat.warn .v { color: var(--warn); }
-.dist { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--surface-2); margin: 0 0 18px; gap: 2px; }
-.dist div { height: 100%; transition: flex .3s; }
 
 /* Poslech knihovny: kolik je ověřeno a průběh hromadného poslechu */
 .listen { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin: -6px 0 18px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); }
@@ -568,7 +565,6 @@ table.lib { width: 100%; border-collapse: collapse; }
 .field small { display: flex; align-items: flex-start; gap: 5px; color: var(--muted); font-size: 12.5px; margin-top: 1px; line-height: 1.4; }
 .field small .ic { width: 13px; height: 13px; margin-top: 2px; }
 .field small.f-warn .ic { color: var(--warn); }
-.field small.f-need { color: var(--warn); }
 .f-err { color: var(--danger) !important; font-weight: 550; }
 .f-err:empty { display: none !important; }
 .f-ctl { display: flex; align-items: center; gap: 6px; justify-self: end; }
@@ -766,12 +762,6 @@ table.lib { width: 100%; border-collapse: collapse; }
 .bk-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .bk-stats .stat { cursor: default; }
 .bk-stats .stat:hover { border-color: var(--border); }
-.bk-ret { margin-bottom: 4px; }
-.bk-ret h2 { margin: 0 0 4px; font-size: 15.5px; }
-.bk-ret-head p { margin: 0; max-width: 760px; }
-.bk-ret-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 24px; margin-top: 14px; }
-.bk-field { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; }
-.bk-field small { font-weight: 400; }
 .bk-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .select.sm { height: 28px; font-size: 12.5px; border-radius: 8px; padding-top: 0; padding-bottom: 0; }
 .bk-size { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -784,8 +774,6 @@ table.lib { width: 100%; border-collapse: collapse; }
 .bk-files .results li { align-items: center; }
 .bk-issues { margin-top: 10px; }
 .bk-issues li.muted { color: var(--text-2); }
-.bk-switch { display: flex; align-items: center; gap: 10px; min-height: 36px; }
-.bk-toggle { max-width: 360px; }
 
 /* ==========================================================================
    Responzivita

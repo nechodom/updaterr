@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ArrClient } = require('./arr');
-const { Store, DEFAULT_SETTINGS, validateSettings, stagingFor } = require('./store');
+const { Store, DEFAULT_SETTINGS, validateSettings, stagingFor, updateCheckOff } = require('./store');
 const { syncLibrary } = require('./library');
 const { Searcher, itemNeeds, itemLabel, rejectProposal, proposalKeys, candId } = require('./search');
 const { Downloads } = require('./downloads');
@@ -23,10 +23,10 @@ const { TorrentCleanup } = require('./cleanup');
 const { Seeding, criteriaOf } = require('./seeding');
 const { Notifier } = require('./notify');
 const { Inbox } = require('./inbox');
-const { Updates } = require('./updates');
+const { Updates, REPO } = require('./updates');
 const { connectWithWait, startupWaitMs } = require('./startup');
 const { attachJobs } = require('./jobs');
-const { send, publicCand, csrfBlocked } = require('./http');
+const { send, publicCand, csrfBlocked, sameSecret, loginGuard } = require('./http');
 const { FirstGrab } = require('./firstgrab');
 const { Jellyseerr } = require('./jellyseerr');
 const W = require('./watch');
@@ -111,8 +111,9 @@ function authorized(req) {
   const h = req.headers.authorization || '';
   if (!h.startsWith('Basic ')) return false;
   const [, pass] = Buffer.from(h.slice(6), 'base64').toString().split(/:(.*)/s);
-  return pass === env.AUTH_PASSWORD;
+  return sameSecret(pass, env.AUTH_PASSWORD);
 }
+const logins = loginGuard(); // špatná hesla podle adresy
 
 function itemView(it) {
   const st = store.settings;
@@ -149,6 +150,7 @@ function overview() {
   items.forEach((i) => tiers[i.current.tier]++);
   return {
     version: require('../package.json').version,
+    repoUrl: `https://github.com/${REPO}`,
     update: ctx.updates.summary(),
     radarr: ctx.radarr.enabled, sonarr: ctx.sonarr.enabled,
     notify: { telegram: ctx.notify.telegram, ntfy: ctx.notify.ntfy },
@@ -194,8 +196,11 @@ function otherSeasons(p) {
   const keys = new Set(proposalKeys(p));
   const all = libraryItems().filter((x) => x.app === 'sonarr' && x.arrId === it.arrId);
   const have = new Set(all.map((x) => x.season));
-  // série bez souborů mezi staženými (položky vznikají jen ze souborů) – ať v přehledu není díra
-  const missing = Array.from({ length: Math.max(...have) }, (_, i) => i + 1).filter((n) => !have.has(n))
+  // série bez souborů mezi staženými (položky vznikají jen ze souborů) – ať v přehledu není díra. Od první série;
+  // jen u sérií číslovaných rokem (2019, 2021) až od nejnižší stažené, jinak by „chyběly“ i série 1–2018
+  const first = Math.min(...[...have].filter((n) => n > 0));
+  const lo = first >= 1900 ? first : 0;
+  const missing = Array.from({ length: Math.max(0, Math.max(...have) - lo - 1) }, (_, i) => lo + 1 + i).filter((n) => !have.has(n))
     .map((season) => ({ season, tier: null }));
   return [...all.filter((x) => !keys.has(x.key)).map((x) => ({ season: x.season, tier: x.current.tier })), ...missing]
     .sort((a, b) => a.season - b.season);
@@ -206,6 +211,12 @@ const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' 
 
 route('GET', '/api/overview', () => overview());
 route('GET', '/api/items', () => libraryItems().map(itemView));
+// Jedna položka: otevřený detail mimo Knihovnu se obnovuje každých pár sekund a celý seznam k tomu nepotřebuje
+route('GET', '/api/items/:key', (req, { params }) => {
+  const it = libraryItems().find((x) => x.key === params.key);
+  if (!it) throw Object.assign(new Error(I18N.t('err.itemNotFound')), { status: 404 });
+  return itemView(it);
+});
 // Návrhy prvního stažení se schvalují samy – ukazuje se jen stahování v Aktivitě
 route('GET', '/api/proposals', () => Object.values(store.s.proposals)
   .filter((p) => !p.first && (p.status === 'pending' || Date.now() - Date.parse(p.updatedAt) < 14 * 86400e3))
@@ -259,6 +270,7 @@ route('PUT', '/api/settings', async (req) => {
   const { values, errors } = validateSettings(body, store.settings, { uiLanguage: ['auto', ...I18N.LOCALES] });
   if (errors.length) throw Object.assign(new Error(I18N.t('settings.err.invalid', { errors: errors.join('; ') })), { status: 400 });
   Object.assign(store.settings, values);
+  if (updateCheckOff()) store.settings.updateCheck = false; // UPDATE_CHECK=false platí i za běhu, ne až po restartu
   applyLanguages();
   const langsChanged = [store.settings.language, store.settings.secondLanguage].join() !== langsBefore;
   if (langsChanged) resetForLanguages();
@@ -626,7 +638,7 @@ function flushWebhooks() {
     });
 }
 route('POST', '/api/webhook/:app', async (req, { params, query }) => {
-  if (env.WEBHOOK_TOKEN && query.get('token') !== env.WEBHOOK_TOKEN) throw Object.assign(new Error(I18N.t('server.err.badToken')), { status: 401 });
+  if (env.WEBHOOK_TOKEN && !sameSecret(query.get('token'), env.WEBHOOK_TOKEN)) throw Object.assign(new Error(I18N.t('server.err.badToken')), { status: 401 });
   if (!['radarr', 'sonarr'].includes(params.app)) throw Object.assign(new Error(I18N.t('server.err.unknownApp')), { status: 404 });
   const body = await readBody(req);
   const ev = body.eventType;
@@ -654,9 +666,18 @@ const READ_ONLY_ALLOWED = [/^\/api\/settings$/, /^\/api\/sync$/, /^\/api\/items\
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const isPublic = url.pathname.startsWith('/api/webhook/') || url.pathname === '/api/health';
-  if (!isPublic && !authorized(req)) {
-    res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Updaterr", charset="UTF-8"' });
-    return res.end('Unauthorized');
+  if (!isPublic) {
+    const address = req.socket.remoteAddress || '';
+    if (logins.blocked(address)) {
+      res.writeHead(429, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '60' });
+      return res.end(I18N.t('server.err.tooManyLogins'));
+    }
+    if (!authorized(req)) {
+      // Počítá se jen pokus s heslem: první dotaz prohlížeče ho ještě nenese
+      if (req.headers.authorization && logins.fail(address)) store.log('warn', I18N.t('server.loginFailed', { address }));
+      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Updaterr", charset="UTF-8"' });
+      return res.end('Unauthorized');
+    }
   }
 
   if (url.pathname.startsWith('/api/')) {
@@ -670,6 +691,8 @@ async function handle(req, res) {
       if (!m) continue;
       try {
         const params = Object.fromEntries(Object.entries(m.groups || {}).map(([k, v]) => [k, decodeURIComponent(v)]));
+        // "__proto__" apod. by store.s.items[…] vrátilo Object.prototype a zápis do něj by platil pro všechny objekty
+        if (Object.values(params).some((v) => v in Object.prototype)) return send(res, 404, { error: 'Not found' });
         const out = await r.fn(req, { params, query: url.searchParams });
         return send(res, 200, out ?? { ok: true });
       } catch (e) {
@@ -788,18 +811,24 @@ async function main() {
   ctx.notify.pollTelegram();
 }
 
-// Pojistka: chyba v nějaké asynchronní větvi nesmí shodit celý proces
-process.on('unhandledRejection', (e) => store.log('error', I18N.t('server.unhandledRejection', { error: e?.stack || e })));
-process.on('uncaughtException', (e) => store.log('error', I18N.t('server.uncaughtException', { error: e?.stack || e })));
+// Spouští se jen jako program (node src/server.js); testy si server jen načtou (test/server.test.js)
+if (require.main === module) {
+  // Pojistka: chyba v nějaké asynchronní větvi nesmí shodit celý proces
+  process.on('unhandledRejection', (e) => store.log('error', I18N.t('server.unhandledRejection', { error: e?.stack || e })));
+  process.on('uncaughtException', (e) => store.log('error', I18N.t('server.uncaughtException', { error: e?.stack || e })));
 
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    try { store.flush(); } catch {}
-    process.exit(0);
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+      // Web už neběží: když stav zapsat nejde, zůstane to aspoň ve výstupu kontejneru
+      try { store.flush(); } catch (e) { console.error(I18N.t('store.writeFailed', { error: e.message })); }
+      process.exit(0);
+    });
+  }
+
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
   });
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+module.exports = { server, handle, ctx, otherSeasons };
